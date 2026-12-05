@@ -18,10 +18,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.config import get_settings
+from app.config import QWEN_DIMENSIONS, get_settings
 from app.models import Course, RagChunk, RagDocument, RagRateLimit, User, Video, new_id, now
 from app.runtime import database_event_loop
-from app.services import rag, rag_provider
+from app.services import rag, rag_embeddings
+from app.services.rag_errors import RagError
 from scripts.check_database import check
 
 
@@ -55,7 +56,7 @@ async def verify():
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user_id, course_id, video_id = new_id(), new_id(), new_id()
     youtube_id = "rag-test-" + new_id()[:20]
-    vector = [1.0] + [0.0] * 383
+    vector = [1.0] + [0.0] * (QWEN_DIMENSIONS - 1)
     checks = []
     try:
         async with factory() as db:
@@ -90,11 +91,14 @@ async def verify():
 
         with (
             patch.object(
+                rag_embeddings, "configuration", return_value=("https://example.invalid", "test")
+            ),
+            patch.object(
                 rag,
                 "get_transcript",
                 AsyncMock(return_value="A full transcript with examples. " * 1200),
             ),
-            patch.object(rag_provider, "embed", embedding),
+            patch.object(rag_embeddings, "embed_documents", embedding),
         ):
             first = asyncio.create_task(prepare())
             try:
@@ -117,8 +121,8 @@ async def verify():
                     )
                     await db.commit()
                 with patch.object(
-                    rag_provider,
-                    "embed",
+                    rag_embeddings,
+                    "embed_documents",
                     AsyncMock(side_effect=lambda texts, **kwargs: [vector for _ in texts]),
                 ):
                     assert (await prepare())["status"] == "ready"
@@ -131,7 +135,7 @@ async def verify():
         async with factory() as db:
             document = await rag.document_for(db, youtube_id)
             assert document.state == "ready"
-            # Keep a legacy 768-dimensional document beside MiniLM's 384 values.
+            # Keep a legacy 768-dimensional document beside Qwen's 1024 values.
             # Retrieval must filter by document before comparing vector sizes.
             legacy = RagDocument(
                 youtube_video_id=youtube_id + "old",
@@ -155,6 +159,7 @@ async def verify():
             await db.commit()
             rows = await rag.retrieve(db, document.id, vector)
             assert len(rows) == 6
+            assert not await rag.retrieve(db, legacy.id, vector)
             distance = await db.scalar(
                 select(RagChunk.embedding.cosine_distance(vector)).where(RagChunk.id == rows[0].id)
             )
@@ -164,14 +169,16 @@ async def verify():
             await db.commit()
             nearest = await rag.retrieve(db, document.id, vector)
             assert nearest[0].id != rows[0].id
-        checks.append("mixed 384/768-dimensional storage, exact cosine ranking and document filter")
+        checks.append(
+            "mixed 1024/768-dimensional storage, exact cosine ranking and document filter"
+        )
 
         async def throttle():
             async with factory() as db:
                 try:
                     await rag.throttle(db, user_id)
                     return True
-                except rag_provider.RagError as exc:
+                except RagError as exc:
                     assert exc.code == "rate_limited"
                     return False
 

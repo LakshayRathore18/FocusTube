@@ -16,6 +16,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .config import QWEN_DIMENSIONS, QWEN_MODEL
+
 
 def now() -> datetime:
     return datetime.now(UTC)
@@ -118,7 +120,13 @@ class AIContent(Identified, Timestamps, Base):
 
 class RagDocument(Identified, Timestamps, Base):
     __tablename__ = "rag_documents"
-    __table_args__ = (CheckConstraint("state IN ('pending','ready','failed')", name="rag_state"),)
+    __table_args__ = (
+        CheckConstraint("state IN ('pending','ready','failed')", name="rag_state"),
+        CheckConstraint(
+            f"embedding_model <> '{QWEN_MODEL}' OR embedding_dimensions = {QWEN_DIMENSIONS}",
+            name="rag_qwen_dimensions",
+        ),
+    )
     youtube_video_id: Mapped[str] = mapped_column(String(32), unique=True)
     transcript: Mapped[str | None] = mapped_column(Text)
     content_hash: Mapped[str | None] = mapped_column(String(64))

@@ -11,25 +11,12 @@ from app.services import rag_provider as provider
 
 @pytest.fixture
 def api(monkeypatch):
-    service = SimpleNamespace(
-        models=SimpleNamespace(embed_content=AsyncMock(), generate_content=AsyncMock())
-    )
+    service = SimpleNamespace(models=SimpleNamespace(generate_content=AsyncMock()))
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=service)
     context.__aexit__ = AsyncMock(return_value=False)
     monkeypatch.setattr(provider, "client", lambda: context)
     return service.models
-
-
-async def test_embeddings_delegate_locally_without_google_calls(api, monkeypatch):
-    from app.services import local_embeddings
-
-    local = AsyncMock(return_value=[[1.0] + [0.0] * 383])
-    monkeypatch.setattr(local_embeddings, "embed", local)
-    result = await provider.embed(["text"], query=True)
-    assert len(result[0]) == 384
-    local.assert_awaited_once_with(["text"], query=True)
-    api.embed_content.assert_not_awaited()
 
 
 async def test_rewrite_falls_back_without_treating_history_as_evidence(monkeypatch):

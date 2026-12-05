@@ -6,22 +6,26 @@ import httpx
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from app.config import get_settings
+from app.config import QWEN_DIMENSIONS, get_settings
 from app.database import get_db
 from app.main import create_app
 from app.models import AIContent, Course, RagChunk, RagDocument, RagRateLimit, Video, now
 from app.services import rag
+from app.services import rag_embeddings as embeddings
 from app.services import rag_provider as provider
+from app.services.rag_chunking import token_count
+from app.services.rag_embeddings import configuration, embed_documents
 from app.services.transcripts import TranscriptError
 
 BASE = "/api/rag/videos/video-a"
-VECTOR = [1.0] + [0.0] * 383
+VECTOR = [1.0] + [0.0] * (QWEN_DIMENSIONS - 1)
 
 
 @pytest.fixture(autouse=True)
 def providers(monkeypatch):
     # Explicitly mock every provider; tests must never use real credentials.
     monkeypatch.setattr(get_settings(), "rag_enabled", True)
+    monkeypatch.setattr(embeddings, "configuration", lambda: ("https://example.invalid", "test"))
     monkeypatch.setattr(
         rag,
         "get_transcript",
@@ -33,7 +37,8 @@ def providers(monkeypatch):
     async def embed(texts, **kwargs):
         return [VECTOR for _ in texts]
 
-    monkeypatch.setattr(provider, "embed", AsyncMock(side_effect=embed))
+    monkeypatch.setattr(embeddings, "embed_documents", AsyncMock(side_effect=embed))
+    monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=VECTOR))
     monkeypatch.setattr(provider, "rewrite", AsyncMock(side_effect=lambda q, h: q))
     monkeypatch.setattr(
         provider,
@@ -65,21 +70,14 @@ async def test_full_transcript_and_summary_independence(setup):
         assert all(
             row.text == document.transcript[row.start_offset : row.end_offset] for row in rows
         )
-        assert all(a.end_offset - b.start_offset == 400 for a, b in zip(rows, rows[1:]))
+        assert all(
+            0 < token_count(document.transcript[b.start_offset : a.end_offset]) <= 64
+            for a, b in zip(rows, rows[1:])
+        )
         assert await db.scalar(select(func.count()).select_from(AIContent)) == 0
         assert (await db.get(Video, "video-a")).ai_content_unlocked_at is None
     await ready(client)
     assert rag.get_transcript.await_count == 1
-
-
-@pytest.mark.parametrize("text", ["a" * 25000, "Sentence. " * 4000, "短文。 " * 9000, "x", ""])
-def test_chunk_offsets_and_complete_coverage(text):
-    passages = rag.chunks(text)
-    covered = set()
-    for start, end, passage in passages:
-        assert passage == text[start:end] and len(passage) <= 2400
-        covered.update(range(start, end))
-    assert len(covered) == len(text)
 
 
 async def test_saved_ai_transcript_is_reused_without_touching_summary(setup):
@@ -102,6 +100,22 @@ async def test_saved_ai_transcript_is_reused_without_touching_summary(setup):
         assert (ai.status, ai.attempts, ai.summary) == ("failed", 2, {"preserve": True})
 
 
+async def test_missing_cloudflare_config_fails_before_other_provider_calls(setup, monkeypatch):
+    client, _, _ = setup
+    await ready(client)
+    monkeypatch.setattr(embeddings, "configuration", configuration)
+    monkeypatch.setattr(get_settings(), "cloudflare_api_token", "")
+    response = await client.post(BASE + "/ask", json={"question": "What?"})
+    assert response.status_code == 503 and response.json()["code"] == "embedding_not_configured"
+    provider.rewrite.assert_not_awaited()
+
+    monkeypatch.setattr(get_settings(), "rag_chunk_overlap_tokens", 32)
+    rag.get_transcript.reset_mock()
+    response = await client.post(BASE + "/prepare")
+    assert response.status_code == 503 and response.json()["code"] == "embedding_not_configured"
+    rag.get_transcript.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "method, suffix, body",
     [("GET", "/status", None), ("POST", "/prepare", None), ("POST", "/ask", {"question": "What?"})],
@@ -113,7 +127,8 @@ async def test_auth_and_ownership_before_shared_cache(setup, method, suffix, bod
     client.cookies.clear()
     assert (await client.request(method, BASE + suffix, json=body)).status_code == 401
     rag.get_transcript.assert_not_awaited()
-    provider.embed.assert_not_awaited()
+    embeddings.embed_documents.assert_not_awaited()
+    embeddings.embed_query.assert_not_awaited()
     provider.answer.assert_not_awaited()
 
 
@@ -127,7 +142,8 @@ async def test_disabled_origin_and_no_store(setup, monkeypatch):
     assert (
         await client.post(BASE + "/prepare", headers={"Origin": "https://evil.test"})
     ).status_code == 403
-    provider.embed.assert_not_awaited()
+    embeddings.embed_documents.assert_not_awaited()
+    embeddings.embed_query.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -145,14 +161,60 @@ async def test_input_bounds(setup, payload):
     assert (await client.post(BASE + "/ask", json=payload)).status_code == 400
 
 
-async def test_ask_not_prepared_and_compatibility(setup, monkeypatch):
-    client, _, _ = setup
+async def test_ask_not_prepared_and_compatibility(setup):
+    client, factory, _ = setup
     assert (await client.post(BASE + "/ask", json={"question": "What?"})).status_code == 409
     await ready(client)
-    monkeypatch.setattr(get_settings(), "rag_embedding_model", "different-model")
+    async with factory() as db:
+        await db.execute(update(RagDocument).values(embedding_model="different-model"))
+        await db.commit()
     assert (await client.get(BASE + "/status")).json()["reason"] == "index_incompatible"
     assert (await client.post(BASE + "/ask", json={"question": "What?"})).status_code == 409
     provider.answer.assert_not_awaited()
+
+
+async def test_legacy_index_rebuilds_from_saved_rag_transcript(setup, monkeypatch):
+    client, factory, _ = setup
+    text = "The saved transcript describes how plants convert sunlight into sugar."
+    async with factory() as db:
+        document = RagDocument(
+            youtube_video_id="abcdefghijk",
+            transcript=text,
+            indexing_version="legacy",
+            embedding_model="legacy-384",
+            embedding_dimensions=384,
+            state="ready",
+        )
+        db.add(document)
+        await db.flush()
+        db.add(
+            RagChunk(
+                document_id=document.id,
+                position=0,
+                text=text,
+                start_offset=0,
+                end_offset=len(text),
+                embedding=[1.0] * 384,
+            )
+        )
+        await db.commit()
+
+    assert (await client.get(BASE + "/status")).json()["reason"] == "index_incompatible"
+    await ready(client)
+    rag.get_transcript.assert_not_awaited()
+    async with factory() as db:
+        result = await db.scalar(select(RagDocument))
+        row = await db.scalar(select(RagChunk))
+        assert result.id == document.id
+        assert result.transcript == row.text == text
+        assert len(row.embedding) == QWEN_DIMENSIONS
+        assert rag.compatible(result)
+
+    monkeypatch.setattr(get_settings(), "rag_chunk_overlap_tokens", 32)
+    assert (await client.get(BASE + "/status")).json()["reason"] == "index_incompatible"
+    await ready(client)
+    assert embeddings.embed_documents.await_count == 2
+    rag.get_transcript.assert_not_awaited()
 
 
 async def test_answers_citations_followups_and_no_persistence(setup):
@@ -204,18 +266,47 @@ async def test_invalid_citations_and_insufficient_evidence(
 
 async def test_failed_embedding_keeps_transcript_and_no_partial_index(setup, monkeypatch):
     client, factory, _ = setup
-    embed = provider.embed
+    embed = embeddings.embed_documents
     monkeypatch.setattr(
-        provider, "embed", AsyncMock(side_effect=provider.RagError("provider_quota", 429))
+        embeddings,
+        "embed_documents",
+        AsyncMock(side_effect=provider.RagError("provider_quota", 429)),
     )
     response = await client.post(BASE + "/prepare")
     assert response.status_code == 429 and response.headers["Retry-After"]
     async with factory() as db:
         assert (await db.scalar(select(RagDocument))).transcript
         assert await db.scalar(select(func.count()).select_from(RagChunk)) == 0
-    monkeypatch.setattr(provider, "embed", embed)
+    monkeypatch.setattr(embeddings, "embed_documents", embed)
     await ready(client)
     rag.get_transcript.assert_awaited_once()
+
+
+async def test_second_batch_failure_publishes_nothing(setup, monkeypatch):
+    client, factory, _ = setup
+    count = 0
+    monkeypatch.setattr(embeddings, "embed_documents", embed_documents)
+    monkeypatch.setattr(embeddings, "BATCH_SIZE", 1)
+
+    def respond(request):
+        nonlocal count
+        count += 1
+        if count == 1:
+            return httpx.Response(200, json={"success": True, "result": {"data": [VECTOR]}})
+        return httpx.Response(429, headers={"Retry-After": "300"})
+
+    monkeypatch.setattr(
+        embeddings,
+        "embedding_client",
+        lambda token: httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    response = await client.post(BASE + "/prepare")
+    assert response.status_code == 429 and response.headers["Retry-After"] == "300"
+    assert count == 2
+    async with factory() as db:
+        document = await db.scalar(select(RagDocument))
+        assert document.transcript and document.state == "failed"
+        assert await db.scalar(select(func.count()).select_from(RagChunk)) == 0
 
 
 @pytest.mark.parametrize(
@@ -233,14 +324,14 @@ async def test_transcript_failures_are_safe(setup, monkeypatch, reason, status):
 async def test_preparation_concurrency_and_stale_worker(setup, monkeypatch):
     client, factory, _ = setup
     started, release = asyncio.Event(), asyncio.Event()
-    original = provider.embed
+    original = embeddings.embed_documents
 
     async def blocked(texts, **kwargs):
         started.set()
         await release.wait()
         return await original(texts, **kwargs)
 
-    monkeypatch.setattr(provider, "embed", blocked)
+    monkeypatch.setattr(embeddings, "embed_documents", blocked)
     first = asyncio.create_task(client.post(BASE + "/prepare"))
     try:
         await asyncio.wait_for(started.wait(), 5)
@@ -253,7 +344,7 @@ async def test_preparation_concurrency_and_stale_worker(setup, monkeypatch):
             )
             await db.commit()
         assert (await client.get(BASE + "/status")).json()["reason"] == "preparation_interrupted"
-        monkeypatch.setattr(provider, "embed", original)
+        monkeypatch.setattr(embeddings, "embed_documents", original)
         await ready(client)
     finally:
         release.set()
@@ -297,13 +388,6 @@ async def test_course_deletion_revokes_shared_index_access(setup):
     assert (await client.post(BASE + "/ask", json={"question": "Q"})).status_code == 404
 
 
-def test_normalization_rejects_incompatible_and_nonfinite_vectors():
-    assert sum(v * v for v in provider.normalize([2.0] * 384)) == pytest.approx(1)
-    for values in [[0.0] * 384, [float("nan")] * 384, [1.0] * 383]:
-        with pytest.raises(provider.RagError):
-            provider.normalize(values)
-
-
 async def test_preparation_deadline_keeps_source_and_marks_failure(setup, monkeypatch):
     client, factory, _ = setup
     real_timeout = asyncio.timeout
@@ -312,7 +396,7 @@ async def test_preparation_deadline_keeps_source_and_marks_failure(setup, monkey
     async def slow(texts, **kwargs):
         await asyncio.sleep(2)
 
-    monkeypatch.setattr(provider, "embed", slow)
+    monkeypatch.setattr(embeddings, "embed_documents", slow)
     response = await client.post(BASE + "/prepare")
     assert response.status_code == 504 and response.json()["code"] == "timeout"
     async with factory() as db:

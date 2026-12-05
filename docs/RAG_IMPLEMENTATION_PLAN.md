@@ -1,14 +1,6 @@
-# Latest authorized amendment: MiniLM
-
-The user selected `sentence-transformers/all-MiniLM-L6-v2` for local embeddings with Render Free as the intended target. This supersedes BGE/Google embedding details below. Use 384-dimensional normalized vectors, complete 240-token window pooling, no query prefix, one CPU thread and batch size one. Non-destructive migration `0003` allows variable vector dimensions while retaining old data. Compatibility checks require explicit preparation again. Gemini remains the answer provider. See [the beginner guide](RAG_GUIDE.md) for setup and deployment limitations.
-
 # FocusTube: Video RAG Implementation Plan
 
-Status: implemented 2026-11-04; see [RAG status](RAG_STATUS.md) for rollout checks and remaining acceptance work. Created 2026-11-04.
-
-This document records the agreed first feature and its implementation requirements. Read [RAG explained simply](RAG_GUIDE.md) for a beginner-friendly walkthrough of the resulting code. Source defaults keep RAG disabled; local rollout state is recorded separately.
-
-**Authorized amendment, 2026-11-04:** Following quota failures, the user requested open-source embeddings. The current implementation replaces Google embedding calls with local `BAAI/bge-base-en-v1.5` through FastEmbed/ONNX, retaining 768 dimensions and normalized vectors. The original Google-embedding requirements below describe the initial plan; the local implementation and verification in `RAG_GUIDE.md` / `RAG_STATUS.md` supersede them. BGE uses query instructions and token-window pooling instead of Google task types. Existing indexes must be prepared again under the new model/version; no schema migration/reset is required. Gemini remains responsible for answer generation/rewriting.
+This is the historical v1 plan. Current implementation follows [RAG guide](RAG_GUIDE.md) and [architecture](ARCHITECTURE.md). The original Gemini embedding integration was followed by local BGE and MiniLM. The current Qwen3 release uses Cloudflare, 1,024-dimensional vectors, pinned tokenizer-based 512/64 chunking and optional Apify Whisper after a native-caption miss. Revision `0005` preserves existing vectors and old indexes rebuild on demand. The settings, provider calls and dimensions in the original plan below describe the initial version.
 
 ## 1. Goal and agreed behavior
 

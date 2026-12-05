@@ -6,10 +6,10 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.config import get_settings
+from app.config import QWEN_DIMENSIONS, get_settings
 from app.models import AIContent, RagDocument
 from app.routers import ai
-from app.services import rag_provider, transcripts
+from app.services import rag_embeddings, transcripts
 from app.services.transcripts import TranscriptError
 
 VIDEO_ID = "abcdefghijk"
@@ -91,7 +91,12 @@ async def test_fallback_is_cached_for_rag_and_study_material(setup, providers, m
         return httpx.Response(201, json=[RESULT])
 
     providers(respond)
-    monkeypatch.setattr(rag_provider, "embed", AsyncMock(return_value=[[1.0] * 384]))
+    monkeypatch.setattr(
+        rag_embeddings, "configuration", lambda: ("https://example.invalid", "test")
+    )
+    monkeypatch.setattr(
+        rag_embeddings, "embed_documents", AsyncMock(return_value=[[1.0] * QWEN_DIMENSIONS])
+    )
     notes = {"summary": {"hook": "Python"}, "quiz": {"questions": []}}
     monkeypatch.setattr(ai, "generate_notes", AsyncMock(return_value=notes))
     with caplog.at_level("INFO", logger="focustube.transcripts"):
@@ -200,7 +205,12 @@ async def test_concurrent_rag_and_summary_share_one_billable_run(setup, provider
         return httpx.Response(200, json=[RESULT])
 
     providers(respond)
-    monkeypatch.setattr(rag_provider, "embed", AsyncMock(return_value=[[1.0] * 384]))
+    monkeypatch.setattr(
+        rag_embeddings, "configuration", lambda: ("https://example.invalid", "test")
+    )
+    monkeypatch.setattr(
+        rag_embeddings, "embed_documents", AsyncMock(return_value=[[1.0] * QWEN_DIMENSIONS])
+    )
     monkeypatch.setattr(ai, "generate_notes", AsyncMock(return_value={"summary": {}, "quiz": {}}))
     payload = {"youtubeVideoId": VIDEO_ID}
     winner = asyncio.create_task(client.post(PREPARE))

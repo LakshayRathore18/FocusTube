@@ -2,9 +2,9 @@
 
 FastAPI owns Google OAuth, database sessions, course/video/progress APIs, personal notes, statistics, playlist imports, transcripts, and AI generation. SQLAlchemy/psycopg access PostgreSQL; Alembic manages schema changes.
 
-Video chat uses the independent RAG router/services and migration `0002` with pgvector and non-destructive migration `0003` for MiniLM dimensions. Read [RAG explained simply](../docs/RAG_GUIDE.md) for the flow and [RAG status](../docs/RAG_STATUS.md) before enabling it. Configuration remains backend-only.
+Video chat uses the independent RAG router and Cloudflare Workers AI for Qwen3 1,024-dimensional embeddings. PostgreSQL stores vectors through pgvector. Revisions `0002` and `0003` add storage and allow mixed dimensions. Revision `0004` adds the shared Apify cooldown and `0005` validates Qwen's dimensions in index metadata.
 
-Embeddings now run locally with MiniLM L6 v2 / FastEmbed on CPU. After configuring the backend, run `python -m scripts.setup_embeddings` once. Weights are cached in ignored `backend/.cache/embeddings/`; requests never download them. `python -m scripts.check_local_embeddings` checks offline inference, while `scripts.check_local_rag` explicitly verifies saved-transcript preparation/retrieval against the guarded active database without Gemini calls. Existing indexes need preparation again after the model switch. Gemini still generates answers and can hit its own quota.
+Run `uv sync --locked` and `python -m scripts.setup_tokenizer` from this directory using the backend virtual environment. Set the backend-only credentials and chunk settings in `.env` using `.env.example`. RAG reuses cached transcripts and indexes that match the current model and split settings. For fresh transcripts it uses Supadata native captions and optional Apify Whisper. See the [RAG guide](../docs/RAG_GUIDE.md) for safe rollout, reindexing and rollback, and [architecture](../docs/ARCHITECTURE.md#transcript-extraction) for fallback policy.
 
 From the repository root, install with `uv sync --project backend`. Configuration lives in ignored `backend/.env`, resolved independently of the working directory. Preserve existing settings; copy `.env.example` only on a fresh checkout. The archived database is never an active target.
 

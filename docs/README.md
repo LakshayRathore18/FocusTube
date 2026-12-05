@@ -9,9 +9,9 @@ Start with the [repository README](../README.md) for installation, environment v
 | [Development](DEVELOPMENT.md) | Daily commands, checks, environment handling, and troubleshooting |
 | [Architecture](ARCHITECTURE.md) | Authentication, data ownership, provider flow, and boundaries |
 | [API contracts](API.md) | Endpoints, request/response shapes, and authorization |
-| [RAG explained simply](RAG_GUIDE.md) | How video chat works, examples, diagrams, files and troubleshooting |
+| [RAG explained simply](RAG_GUIDE.md) | Cache-first transcript and Qwen pipelines, setup, reindexing and rollback |
 | [RAG status](RAG_STATUS.md) | RAG checks, local rollout and remaining limitations |
-| [RAG plan](RAG_IMPLEMENTATION_PLAN.md) | Agreed video-chat scope and implementation requirements |
+| [RAG plan](RAG_IMPLEMENTATION_PLAN.md) | Historical first-version scope and implementation requirements |
 | [Verification status](MIGRATION_STATUS.md) | Completed checks and remaining migration work |
 | [Session handoff](development/SESSION_HANDOFF.md) | Continuation record for coding sessions; newest note wins |
 | [Agent instructions](../AGENTS.md) | Repository safety rules and implementation conventions |

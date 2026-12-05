@@ -41,8 +41,8 @@ Watch lessons, track your progress, take rich text notes, and study with AI summ
 | Backend | FastAPI, Python 3.12+, Uvicorn |
 | Database | PostgreSQL / Neon, SQLAlchemy, psycopg, Alembic |
 | Authentication | Google OAuth/OIDC through Authlib, database-backed sessions |
-| Content and AI | YouTube Data API, Supadata transcripts, Google Gemini |
-| Video retrieval | pgvector, local MiniLM embeddings through FastEmbed/ONNX |
+| Content and AI | YouTube Data API, Supadata native captions, optional Apify Whisper, Google Gemini |
+| Video retrieval | pgvector, Cloudflare Workers AI Qwen3 embeddings |
 | Checks | ESLint, TypeScript, Vitest, Ruff, pytest |
 
 React handles the interface and browser navigation. Vite forwards `/api/*` to FastAPI in development and local preview; production hosting must configure that proxy separately. FastAPI owns authentication, authorization, database access, and provider calls. Database and provider credentials stay on the backend.
@@ -128,7 +128,10 @@ In `backend/.env`, configure the following:
 | `GEMINI_MODEL` | Primary generation model; see the backend template for the current default |
 | `GEMINI_FALLBACK_MODEL` | Alternate generation model; set empty to disable fallback |
 | `RAG_ENABLED` | `false` by default; enable after completing video-chat setup |
-| `RAG_EMBEDDING_MODEL` | Defaults to `sentence-transformers/all-MiniLM-L6-v2` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Required for chat embeddings with Workers AI |
+| `RAG_CHUNK_SIZE_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | Initial Qwen tokenizer settings of 512 and 64 |
+| `APIFY_API_TOKEN` | Optional Whisper fallback when native captions are unavailable |
+| `APIFY_RUN_TIMEOUT_SECONDS`, `APIFY_MAX_TOTAL_CHARGE_USD` | Optional actor deadline and spending cap per run, default 90 seconds and $0.25 |
 
 Both environment files are ignored by Git. Never commit credentials or put backend secrets in frontend configuration. The optional ignored `backend/.env.legacy.local` is used only by the database safety preflight; application runtime does not load it.
 
@@ -189,19 +192,17 @@ Sign in with Google, import a YouTube playlist in **Courses**, and open a lesson
 
 ## Enable video chat
 
-Video chat is optional and uses local embeddings to retrieve relevant transcript passages, then Gemini to generate answers.
+Video chat uses Cloudflare Qwen3 to retrieve transcript passages and Gemini to answer from them.
 
-1. Apply the latest database migrations to the confirmed database target.
-2. From `backend/`, download the embedding model once:
+1. Confirm the intended FastAPI database and apply the latest approved migrations, including `0004` for the Apify retry deadline and `0005` for Qwen metadata.
+2. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `backend/.env`. From `backend/`, install the pinned tokenizer:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m scripts.setup_embeddings
+   .\.venv\Scripts\python.exe -m scripts.setup_tokenizer
    ```
+3. Set `RAG_ENABLED=true` and restart the backend. Open **Ask AI** and select **Prepare video chat** when prompted.
 
-3. Set `RAG_ENABLED=true` in `backend/.env` and restart the backend.
-4. Open **Ask AI** for a course video and select **Prepare video chat** when prompted.
-
-Model files are cached in ignored `backend/.cache/embeddings/`. Existing indexes created with an older embedding model need preparation again. Local embeddings do not require an embedding API key; Gemini answers still consume provider quota. Chat history stays in browser memory for the open workspace.
+Existing incompatible indexes rebuild from saved transcript text when available. Fresh transcripts use Supadata native captions first, with optional Apify Whisper when captions are unavailable. The backend loads tokenizer data only. See the [architecture guide](docs/ARCHITECTURE.md#transcript-extraction) for provider fallback and caching.
 
 Read [RAG explained simply](docs/RAG_GUIDE.md) for the flow, source citations, configuration, and current limitations.
 
@@ -235,8 +236,8 @@ Backend tests use isolated temporary SQLite databases and mocked providers. They
 | Frontend cannot reach the API | Start the backend on port `8000`, check `BACKEND_URL`, and open `/api/health/ready` through the frontend. |
 | Google login fails | Match the redirect URI exactly and use `localhost:3000` consistently. Check backend OAuth credentials. |
 | Database connection fails | Replace the template URL, retain required TLS parameters, and confirm migrations against the intended target. |
-| Video chat needs preparation | Download the local embedding model, enable RAG, restart the backend, and prepare the selected video. |
-| AI request fails or hits quota | Check provider configuration, quota, and the displayed error. Local embeddings do not remove Gemini generation limits. |
+| Video chat needs preparation | Install the pinned Qwen tokenizer, configure Cloudflare, enable RAG, restart, and prepare the video. |
+| AI request fails or hits quota | Check provider configuration, quota, and the displayed error. Cloudflare, Gemini and transcript providers have independent allowances. |
 | Deep links fail after hosting | Configure a fallback to `index.html` after the `/api/*` proxy rule. |
 
 For more operational checks, see the [development guide](docs/DEVELOPMENT.md).

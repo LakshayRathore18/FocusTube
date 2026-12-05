@@ -34,7 +34,7 @@ focustube/
 |-- backend/
 |   |-- app/
 |   |   |-- routers/              HTTP endpoints grouped by domain
-|   |   |-- services/             YouTube, transcript, and Gemini adapters
+|   |   |-- services/             YouTube, transcript, Cloudflare embeddings, chunking and Gemini services
 |   |   |-- config.py             Validated backend environment settings
 |   |   |-- database.py           Async engine/session factory
 |   |   |-- dependencies.py       Session lookup and ownership enforcement
@@ -64,7 +64,7 @@ focustube/
 
 The main navigation is Dashboard, Courses, Study Library, and Settings. `/study-library` browses saved notes, summaries, and quizzes directly, using `backend/app/routers/study_library.py`. Legacy `/learning` links redirect there; `/learning/[courseId]` checks ownership before redirecting with a course filter. The former course grid/resource selector components have been removed, while the shared workspace stays available to Courses.
 
-Video chat uses `backend/app/routers/rag.py`, `backend/app/services/rag.py`, and `backend/app/services/rag_provider.py`. UI components include `VideoChat.tsx` and `LearningWorkspace.tsx` under `frontend/src/components/learning/`. Frontend interaction tests live in `frontend/tests/`; run them with root `npm.cmd run test`. See [RAG explained simply](RAG_GUIDE.md) for the complete RAG file map.
+Video chat uses `backend/app/routers/rag.py`, `backend/app/services/rag.py`, `rag_chunking.py`, `rag_embeddings.py` and `rag_provider.py` in the backend services. UI components include `VideoChat.tsx` and `LearningWorkspace.tsx` under `frontend/src/components/learning/`. Frontend interaction tests live in `frontend/tests/`; run them with root `npm.cmd run test`. See [RAG explained simply](RAG_GUIDE.md) for the complete RAG file map.
 
 - Add page components in `frontend/src/pages/` and register routes/loaders in `frontend/src/routes.tsx`; group UI components by domain in `frontend/src/components/`.
 - Keep browser code free of database and provider credentials. The browser uses same-origin `/api/*`; Vite forwards requests locally; production hosting must configure the same proxy before its SPA fallback.

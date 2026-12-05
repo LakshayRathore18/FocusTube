@@ -14,7 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .config import get_settings
 from .dependencies import DB
 from .routers import ai, auth, courses, notes, rag, stats, study_library, videos
-from .services.rag_provider import RagError
+from .services.rag_errors import RagError
 
 logger = logging.getLogger("focustube")
 if not logger.handlers:
@@ -102,7 +102,9 @@ def create_app() -> FastAPI:
         return JSONResponse(
             {"error": exc.code, "code": exc.code},
             status_code=exc.status,
-            headers={"Retry-After": "60"} if exc.status == 429 else None,
+            headers={"Retry-After": str(max(60, exc.retry_after or 0))}
+            if exc.status == 429
+            else None,
         )
 
     @app.get("/api/health", tags=["health"])

@@ -4,6 +4,11 @@ from pathlib import Path
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+QWEN_MODEL = "@cf/qwen/qwen3-embedding-0.6b"
+QWEN_DIMENSIONS = 1024
+QWEN_CONTEXT_TOKENS = 8192
+QWEN_FORMAT_RESERVE = 16
+
 
 class Settings(BaseSettings):
     # Resolve independently of the working directory. Never load Next.js .env.local.
@@ -26,7 +31,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_model: str = "gemini-2.5-flash"
     rag_enabled: bool = False
-    rag_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    cloudflare_account_id: str = Field(default="", repr=False)
+    cloudflare_api_token: str = Field(default="", repr=False)
+    rag_chunk_size_tokens: int = Field(
+        default=512, ge=4, le=QWEN_CONTEXT_TOKENS - QWEN_FORMAT_RESERVE
+    )
+    rag_chunk_overlap_tokens: int = Field(default=64, ge=0)
 
     @property
     def transcription_time_allowance(self) -> int:
@@ -35,6 +45,12 @@ class Settings(BaseSettings):
     @property
     def ai_claim_seconds(self) -> int:
         return 120 + self.transcription_time_allowance
+
+    @model_validator(mode="after")
+    def validate_chunk_overlap(self):
+        if self.rag_chunk_overlap_tokens >= self.rag_chunk_size_tokens:
+            raise ValueError("RAG_CHUNK_OVERLAP_TOKENS must be smaller than RAG_CHUNK_SIZE_TOKENS")
+        return self
 
     @model_validator(mode="after")
     def validate_origin(self):

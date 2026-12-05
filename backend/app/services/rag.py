@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import re
 from datetime import UTC, timedelta
 from time import monotonic
 
@@ -13,12 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..config import get_settings
+from ..config import QWEN_DIMENSIONS, QWEN_MODEL, get_settings
 from ..models import AIContent, RagChunk, RagDocument, RagRateLimit, Video, new_id, now
+from . import rag_embeddings as embeddings
 from . import rag_provider as provider
+from .rag_chunking import TOKENIZER_REVISION, chunks
+from .rag_errors import RagError
 from .transcripts import TranscriptError, get_transcript
 
-VERSION = "chars-2400-overlap-400-minilm-token240-pool-v3"
 TRANSCRIPT_ERRORS = {
     "no_captions": ("no_captions", 422),
     "video_unavailable": ("video_unavailable", 422),
@@ -45,21 +46,12 @@ def operation(phase: str, started: float, *, chunk_count: int = 0, failure: str 
     )
 
 
-def chunks(text: str) -> list[tuple[int, int, str]]:
-    result = []
-    start = 0
-    while start < len(text):
-        end = min(start + 2400, len(text))
-        if end < len(text):
-            tail = text[start + 1800 : end]
-            boundaries = list(re.finditer(r"[.!?]\s+", tail)) or list(re.finditer(r"\s+", tail))
-            if boundaries:
-                end = start + 1800 + boundaries[-1].end()
-        result.append((start, end, text[start:end]))
-        if end == len(text):
-            break
-        start = end - 400
-    return result
+def indexing_version() -> str:
+    settings = get_settings()
+    return (
+        f"recursive-v1-{TOKENIZER_REVISION}-"
+        f"{settings.rag_chunk_size_tokens}-{settings.rag_chunk_overlap_tokens}"
+    )
 
 
 def insert_for(db: AsyncSession, model):
@@ -68,9 +60,9 @@ def insert_for(db: AsyncSession, model):
 
 def compatible(document: RagDocument) -> bool:
     return (
-        document.indexing_version == VERSION
-        and document.embedding_model == get_settings().rag_embedding_model
-        and document.embedding_dimensions == provider.DIMENSIONS
+        document.indexing_version == indexing_version()
+        and document.embedding_model == QWEN_MODEL
+        and document.embedding_dimensions == QWEN_DIMENSIONS
     )
 
 
@@ -111,7 +103,7 @@ async def throttle(db: AsyncSession, user_id: str):
     count = await db.scalar(stmt)
     await db.commit()
     if count is None:
-        raise provider.RagError("rate_limited", 429)
+        raise RagError("rate_limited", 429)
 
 
 async def prepare(db: AsyncSession, video: Video) -> dict:
@@ -120,14 +112,15 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
     document = await document_for(db, youtube_id)
     if document and status(document)["status"] == "ready":
         return {"status": "ready"}
+    embeddings.configuration()
     claim = new_id()
     timestamp = now()
     values = dict(
         id=new_id(),
         youtube_video_id=video.youtube_video_id,
-        indexing_version=VERSION,
-        embedding_model=get_settings().rag_embedding_model,
-        embedding_dimensions=provider.DIMENSIONS,
+        indexing_version=indexing_version(),
+        embedding_model=QWEN_MODEL,
+        embedding_dimensions=QWEN_DIMENSIONS,
         state="pending",
         failure_reason=None,
         claim_id=claim,
@@ -148,9 +141,9 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
             # A racing request must not replace a newly compatible ready index.
             or_(
                 RagDocument.state != "ready",
-                RagDocument.indexing_version != VERSION,
-                RagDocument.embedding_model != get_settings().rag_embedding_model,
-                RagDocument.embedding_dimensions != provider.DIMENSIONS,
+                RagDocument.indexing_version != values["indexing_version"],
+                RagDocument.embedding_model != QWEN_MODEL,
+                RagDocument.embedding_dimensions != QWEN_DIMENSIONS,
             ),
         ),
     ).returning(RagDocument.id)
@@ -164,7 +157,6 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
         RagDocument.id == document_id,
         RagDocument.claim_id == claim,
         RagDocument.state == "pending",
-        RagDocument.claim_expires_at > now(),
     )
     try:
         async with asyncio.timeout(90 + get_settings().transcription_time_allowance):
@@ -181,11 +173,11 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
             if not transcript or not transcript.strip():
                 transcript = await get_transcript(youtube_id, db=db)
             if not transcript.strip():
-                raise provider.RagError("no_captions", 422)
+                raise RagError("no_captions", 422)
             # Save source independently, before embedding, for retries after provider failure.
             saved = await db.execute(
                 update(RagDocument)
-                .where(guard)
+                .where(guard, RagDocument.claim_expires_at > now())
                 .values(
                     transcript=transcript,
                     content_hash=hashlib.sha256(transcript.encode()).hexdigest(),
@@ -195,10 +187,14 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
             await db.commit()
             if not saved.rowcount:
                 return {"status": "pending"}
-            passages = chunks(transcript)
-            vectors = []
-            for offset in range(0, len(passages), 16):
-                vectors.extend(await provider.embed([p[2] for p in passages[offset : offset + 16]]))
+            settings = get_settings()
+            passages = await asyncio.to_thread(
+                chunks,
+                transcript,
+                settings.rag_chunk_size_tokens,
+                settings.rag_chunk_overlap_tokens,
+            )
+            vectors = await embeddings.embed_documents([passage[2] for passage in passages])
             # Row update locks the claim until all chunks and ready state commit together.
             published = await db.execute(
                 update(RagDocument)
@@ -233,12 +229,10 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
             return {"status": "ready"}
     except Exception as exc:
         await db.rollback()
-        if isinstance(exc, provider.RagError):
+        if isinstance(exc, RagError):
             safe = exc
         elif isinstance(exc, TranscriptError):
-            safe = provider.RagError(
-                *TRANSCRIPT_ERRORS.get(str(exc), ("transcript_unavailable", 503))
-            )
+            safe = RagError(*TRANSCRIPT_ERRORS.get(str(exc), ("transcript_unavailable", 503)))
         else:
             safe = provider.provider_error(exc)
         await db.execute(
@@ -258,44 +252,52 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
 
 
 async def retrieve(db: AsyncSession, document_id: str, vector: list[float]) -> list[RagChunk]:
+    statement = (
+        select(RagChunk)
+        .join(RagDocument)
+        .where(
+            RagChunk.document_id == document_id,
+            RagDocument.state == "ready",
+            RagDocument.indexing_version == indexing_version(),
+            RagDocument.embedding_model == QWEN_MODEL,
+            RagDocument.embedding_dimensions == QWEN_DIMENSIONS,
+        )
+    )
     if db.bind.dialect.name == "postgresql":
         return list(
             await db.scalars(
-                select(RagChunk)
-                .where(RagChunk.document_id == document_id)
-                .order_by(RagChunk.embedding.cosine_distance(vector), RagChunk.position)
-                .limit(6)
+                statement.order_by(
+                    RagChunk.embedding.cosine_distance(vector), RagChunk.position
+                ).limit(6)
             )
         )
     # Test-only fallback: PostgreSQL distance/operator behavior needs separate integration checks.
-    rows = list(await db.scalars(select(RagChunk).where(RagChunk.document_id == document_id)))
-    return sorted(rows, key=lambda row: -sum(a * b for a, b in zip(row.embedding, vector)))[:6]
+    rows = list(await db.scalars(statement))
+    return sorted(
+        rows, key=lambda row: (-sum(a * b for a, b in zip(row.embedding, vector)), row.position)
+    )[:6]
 
 
 async def ask(db: AsyncSession, video: Video, question: str, history: list[dict]) -> dict:
     async with asyncio.timeout(60):
         document = await document_for(db, video.youtube_video_id)
         if not document or status(document)["status"] != "ready":
-            raise provider.RagError("not_prepared", 409)
+            raise RagError("not_prepared", 409)
+        embeddings.configuration()
         document_id = document.id
         video_id, title, youtube_id = video.id, video.title, video.youtube_video_id
         await db.commit()
         retrieval_question = await provider.rewrite(question, history)
-        vector = (await provider.embed([retrieval_question], query=True))[0]
-        # Recheck compatibility after the provider call; a reindex may have started.
-        db.expire_all()
-        document = await db.get(RagDocument, document_id)
-        if not document or status(document)["status"] != "ready":
-            raise provider.RagError("not_prepared", 409)
+        vector = await embeddings.embed_query(retrieval_question)
         records = await retrieve(db, document_id, vector)
         passages = [{"id": f"S{i + 1}", "text": row.text} for i, row in enumerate(records)]
         await db.commit()
         if not passages:
-            raise provider.RagError("not_prepared", 409)
+            raise RagError("not_prepared", 409)
         result = await provider.answer(question, history, passages)
         sources = {p["id"]: p["text"] for p in passages}
         if any(source not in sources for source in result.source_ids):
-            raise provider.RagError("invalid_citations", 502)
+            raise RagError("invalid_citations", 502)
         if not result.sufficient:
             return {
                 "status": "insufficient_evidence",
@@ -303,7 +305,7 @@ async def ask(db: AsyncSession, video: Video, question: str, history: list[dict]
                 "citations": [],
             }
         if not result.source_ids:
-            raise provider.RagError("invalid_citations", 502)
+            raise RagError("invalid_citations", 502)
         return {
             "status": "answered",
             "answer": result.answer,

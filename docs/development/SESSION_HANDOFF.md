@@ -1,3 +1,9 @@
+# Cloudflare Qwen3 RAG and transcript documentation - 2026-12-05
+
+Video chat now uses Cloudflare Workers AI Qwen3 with 1,024-dimensional embeddings and pinned tokenizer data. The configurable 512-token chunks and up-to-64-token overlap preserve source offsets. Revision `0005` adds a Qwen metadata dimension check and leaves existing vectors and transcript caches intact. Prepare videos again on demand. Supadata native captions and optional Apify Whisper retain their existing behavior, including the migration `0004` retry deadline.
+
+See [RAG status](../RAG_STATUS.md) for verification and [RAG rollout](../RAG_GUIDE.md#configuration-and-rollout) for the required environment settings, migration, reindexing and rollback. This work used offline Alembic SQL and isolated tests. Live provider checks and production migration require a separate rollout. Earlier notes describe historical work.
+
 # Study Library replacement and v2 UI continuation - 2026-11-06
 
 Implemented the approved replacement of Learning with protected `/study-library`. It lists individual saved notes, summaries and quizzes across courses, with visible-text search, course/type filters, counts, stable sorting, 24-item pagination, responsive blue light/dark styling and loading/empty/error recovery. Sidebar/navbar/Dashboard/Settings links now target Study Library. `/learning` redirects; `/learning/[courseId]` validates session/course ownership before redirecting with a course filter. Removed the old course-grid/resource-selector components and unused ChatVideoPicker; kept the workspace, editor, quiz and video chat used by Courses.

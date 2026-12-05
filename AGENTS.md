@@ -22,7 +22,7 @@ If you are ever unsure whether a command is destructive, treat it as destructive
 Read `README.md`, `docs/PROJECT_STRUCTURE.md`, `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/MIGRATION_STATUS.md`, and the latest continuation note in `docs/development/SESSION_HANDOFF.md`. Actual source files are authoritative.
 
 - React 19 / Vite 8 / React Router 7 lives in `frontend/`. Root npm commands forward to this workspace; `start` is local Vite preview, not production hosting. Routes/loaders live in `frontend/src/routes.tsx`, pages in `frontend/src/pages/`. Vite proxies `/api/*` to FastAPI on port 8000 locally; production hosting must provide that proxy and an `index.html` SPA fallback.
-- FastAPI owns Google OAuth/OIDC, opaque database sessions, all business APIs, SQLAlchemy/psycopg database access, YouTube, Supadata transcripts, and Gemini.
+- FastAPI owns Google OAuth/OIDC, opaque database sessions, all business APIs, SQLAlchemy/psycopg database access, YouTube, Supadata native captions, optional Apify Whisper, Cloudflare Workers AI embeddings, and Gemini.
 - Current models are in `backend/app/models.py`; initial Alembic migration is `backend/migrations/versions/0001_initial.py`.
 - Auth.js, Prisma and the Next.js business API route handlers were removed from the active implementation. Do not restore them based on historical docs.
 - Browser API/session helpers are in `frontend/src/lib/backend.ts`; root-loader-backed auth state is in `frontend/src/components/auth/AuthProvider.tsx`. Never restore Next.js server cookies, server components or Auth.js. React Router loaders use request cancellation and no-store same-origin fetches.
@@ -52,4 +52,4 @@ Tests use isolated temporary SQLite databases and mocked providers; they do not 
 
 Run Uvicorn with `--no-access-log` to avoid logging OAuth callback query strings; sanitized application request logs provide method, route template, status, duration and request ID. Never log exception bodies that could expose SQL values, tokens, transcripts, or provider URLs.
 
-On Windows, Uvicorn also requires `--loop app.runtime:database_event_loop` for async psycopg. Alembic and database verification scripts already use this compatible loop. The separate Neon database is now migrated to `0001` and Google login/core data API checks pass; consult the latest migration status before repeating setup.
+On Windows, Uvicorn also requires `--loop app.runtime:database_event_loop` for async psycopg. Alembic and database verification scripts already use this compatible loop. Google login and core data API checks previously passed on the separate Neon database. See migration status for verified revisions, and confirm the target before applying pending migrations.

@@ -1,9 +1,8 @@
-"""Local embeddings and bounded Gemini answers. Never log source or generated text."""
+"""Bounded Gemini rewriting and answers. Never log source or generated text."""
 
 import asyncio
 import json
 import logging
-import math
 
 import httpx
 from google import genai
@@ -11,15 +10,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from ..config import get_settings
-
-DIMENSIONS = 384
-
-
-class RagError(Exception):
-    def __init__(self, code: str, status: int = 503):
-        self.code = code
-        self.status = status
-        super().__init__(code)
+from .rag_errors import RagError
 
 
 def provider_error(exc: Exception) -> RagError:
@@ -42,15 +33,6 @@ def provider_error(exc: Exception) -> RagError:
     return RagError("provider_unavailable")
 
 
-def normalize(values: list[float]) -> list[float]:
-    if len(values) != DIMENSIONS or not all(math.isfinite(v) for v in values):
-        raise RagError("invalid_embedding")
-    norm = math.sqrt(sum(v * v for v in values))
-    if not norm or not math.isfinite(norm):
-        raise RagError("invalid_embedding")
-    return [v / norm for v in values]
-
-
 def client():
     settings = get_settings()
     if not settings.gemini_api_key:
@@ -61,12 +43,6 @@ def client():
             timeout=30_000, retry_options=types.HttpRetryOptions(attempts=1)
         ),
     ).aio
-
-
-async def embed(texts: list[str], *, query: bool = False) -> list[list[float]]:
-    from .local_embeddings import embed as local_embed
-
-    return await local_embed(texts, query=query)
 
 
 class GroundedAnswer(BaseModel):

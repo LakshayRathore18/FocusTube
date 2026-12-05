@@ -83,14 +83,17 @@ After a build, `node frontend/scripts/check-proxy.mjs` from root starts an isola
 
 ## Video chat development
 
-Read [RAG explained simply](RAG_GUIDE.md) for the design and [RAG status](RAG_STATUS.md) for verified rollout state. `RAG_ENABLED` defaults to false and `RAG_EMBEDDING_MODEL` defaults to local `sentence-transformers/all-MiniLM-L6-v2`; both are backend-only. No frontend environment flag or provider dependency is needed. After configuring the backend, run `python -m scripts.setup_embeddings` once to download the weights into ignored `backend/.cache/embeddings/`. Requests use cached files only. `python -m scripts.check_local_embeddings` verifies offline inference/relevance without database or Gemini calls. Existing indexes need preparation again after this model change. Apply non-destructive migration `0003` first; it preserves old vectors while allowing 384-dimensional MiniLM vectors.
+Install dependencies and run `python -m scripts.setup_tokenizer` from `backend/` in the backend virtual environment. This fetches the revision-pinned, checksummed Qwen tokenizer into the ignored build cache. Runtime startup and tests use the installed asset without any inference network calls for tokenization. Complete this setup before running the chunking and RAG tests.
 
-Run `npm.cmd run test` from root for chat interaction tests. Backend ordinary pytest tests mock providers and use SQLite. Explicit live checks from `backend/` are:
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for Qwen3. Set `GEMINI_API_KEY` for chat answers and study materials and `SUPADATA_API_KEY` for fresh captions. `APIFY_API_TOKEN` optionally enables Whisper fallback. Its actor deadline and cost ceiling are set with `APIFY_RUN_TIMEOUT_SECONDS` and `APIFY_MAX_TOTAL_CHARGE_USD`. Keep these variables in `backend/.env`. RAG defaults to disabled. Review the [transcript policy](ARCHITECTURE.md#transcript-extraction) and [RAG rollout](RAG_GUIDE.md#configuration-and-rollout) before enabling it. Confirm the target and apply `0004` and `0005` where pending.
 
-```powershell
-.\.venv\Scripts\python.exe -m scripts.check_rag
-.\.venv\Scripts\python.exe -m scripts.verify_rag_postgres
-.\.venv\Scripts\python.exe -m scripts.smoke_rag
-```
+Backend pytest uses temporary SQLite databases and mocked inference and transcript providers. Run `npm.cmd run test` from the repository root for frontend tests. The following are explicit operator checks from `backend/`:
 
-`check_rag` checks the active target/pgvector availability and local embedding inference. `verify_rag_postgres` creates/reuses dedicated database `focustube_rag_test` on the confirmed active server, applies additive migrations and checks native vectors/claims/throttling with mocked providers. It removes its temporary rows and retains its schema/database. `smoke_rag` uses temporary accounts, the active database and real providers, retaining the successful shared index. It tests ASGI HTTP APIs directly; it does not replace browser or frontend proxy verification. `check_local_rag` prepares/retrieves a saved transcript on the guarded active database with local embeddings, removes its temporary account, and retains the rebuilt shared index; it makes no Gemini/Supadata calls. None uses the archived database. No live checks run during installation or ordinary tests.
+| Command | Operation |
+| --- | --- |
+| `python -m scripts.check_rag` | Read-only guarded database check and sample Cloudflare requests. |
+| `python -m scripts.benchmark_rag --live` | Cloudflare-only multilingual retrieval examples. |
+| `python -m scripts.verify_rag_postgres` | Creates or reuses dedicated `focustube_rag_test`, applies additive migrations and verifies pgvector and concurrency with mocked providers. |
+| `python -m scripts.smoke_rag` | Tests authenticated RAG APIs through ASGI using temporary accounts, the active database and real providers. Retains the shared index. |
+
+Explicit checks that use providers consume quota. The PostgreSQL verifier cleans up its temporary rows and retains its isolated schema. Confirm the database target and authorization before any database-writing check. Review [verification status](RAG_STATUS.md) for the latest recorded results.

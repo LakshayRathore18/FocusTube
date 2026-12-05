@@ -1,4 +1,4 @@
-"""Explicit read-only DB checks and a local CPU embedding probe. No source data printed."""
+"""Explicit read-only DB checks and a live Cloudflare embedding probe. No source data printed."""
 
 import asyncio
 import json
@@ -9,7 +9,8 @@ from sqlalchemy.pool import NullPool
 
 from app.config import get_settings
 from app.runtime import database_event_loop
-from app.services.rag_provider import RagError, embed
+from app.services.rag_embeddings import embed_documents, embed_query
+from app.services.rag_errors import RagError
 from scripts.check_database import check
 
 
@@ -28,8 +29,17 @@ async def main():
     finally:
         await engine.dispose()
     try:
-        vectors = await embed(["A short educational passage for a configuration check."])
-        print(json.dumps({"embedding_available": True, "dimensions": len(vectors[0])}))
+        vectors = await embed_documents(["A short educational passage for a configuration check."])
+        query = await embed_query("What does the passage explain?")
+        print(
+            json.dumps(
+                {
+                    "embedding_available": True,
+                    "dimensions": len(vectors[0]),
+                    "query_dimensions": len(query),
+                }
+            )
+        )
     except RagError as exc:
         print(json.dumps({"embedding_available": False, "reason": exc.code}))
         raise SystemExit(1) from None

@@ -1,3 +1,17 @@
+# Video RAG status
+
+## Qwen3 and transcript fallback (2026-12-05)
+
+The current implementation uses Cloudflare Workers AI Qwen3 embeddings, 1,024 dimensions, pinned tokenization and configurable token-based chunking with 512/64 defaults. The Supadata-first, cache-first transcript flow includes optional Apify Whisper after recognized caption absence. The previously reported user Apify test predates this upgrade.
+
+Migration `0005` is additive and preserves legacy data. Reindexing is on demand from saved transcripts. Follow the [rollout procedure](RAG_GUIDE.md#configuration-and-rollout) and [hosting guide](DEPLOYMENT_GUIDE.md). Unsupported and outdated embedding indexes need **Prepare video chat**.
+
+Verification passed for 203 backend tests, 33 frontend tests, frontend lint/typecheck/build, a fresh tokenizer install with checksum validation and offline generation of the revision `0005` SQL. Backend tests use local Qwen tokenization, SQLite and mocked inference/providers. The existing Authlib HTTPX deprecation warning still appears.
+
+Live revision, PostgreSQL vector and locking behavior for this release, Cloudflare credentials and payloads, multilingual relevance, hosted resource usage and factual citation quality remain to be verified. The optional benchmark uses live Cloudflare and reports ranks for four synthetic language pairings. No production rollout or paid requests were performed in this upgrade.
+
+## Historical verification and UI changes
+
 ## Chat layout and scrolling corrected (2026-11-05)
 
 Fixed clipping shown in user screenshots: compact header, no duplicate bottom Close footer in Chat, viewport-sized grid with one independently scrolling conversation, aligned content/composer widths, compact 40px input growing to at most 104px, scoped dark scrollbars, compact starter cards and mobile tab spacing. Auto-scroll targets the message pane only; empty state no longer scrolls on opening.
@@ -20,7 +34,7 @@ Courses now shows a labeled **Ask AI** button beside each available video's exis
 
 Verification: frontend typecheck, production build and five existing chat tests passed; lint retains the existing 8 errors/12 warnings. Backend behavior was unchanged. A live browser check of this new shortcut remains manual.
 
-# Latest update: MiniLM embeddings (2026-11-05)
+## Historical MiniLM rollout (2026-11-05)
 
 The user selected **`sentence-transformers/all-MiniLM-L6-v2`** with Render Free as the intended deployment target. This supersedes the BGE status below. Default and active backend configuration now use MiniLM through cached FastEmbed/ONNX CPU inference: **384 dimensions**, no query prefix, 256-token model limit, complete 240-token windows with normalized token-weighted pooling, one CPU thread, batch size one and one embedding operation per process. The installed registry selects the approximately 90 MB ONNX export; quantization is not claimed.
 
@@ -30,7 +44,7 @@ Verified: **120 backend tests pass**, Ruff lint/format pass (46 Python files); d
 
 Active Neon saved-transcript verification also passed: MiniLM prepared a compatible 384-dimensional index and retrieved six original transcript passages in **12.81 seconds**, with **zero Gemini/Supadata calls**. Temporary user data was removed and the rebuilt shared index retained.
 
-Gemini still generates answers and rewrites follow-ups, so its quota still applies. Full answer/citation factual review with MiniLM and actual Render Free peak RAM/latency remain pending. Frontend code was unchanged; frontend checks were not rerun for this backend-only switch. [The beginner guide](RAG_GUIDE.md#minilm-on-render) includes backend build/start commands and explains model caching on Render; no deployment was performed.
+Gemini still generates answers and rewrites follow-ups, so its quota still applies. Full answer/citation factual review with MiniLM and actual Render Free peak RAM/latency remain pending. Frontend code was unchanged; frontend checks were not rerun for this backend-only switch. [The deployment guide](DEPLOYMENT_GUIDE.md) includes backend build/start commands and explains model caching on Render; no deployment was performed.
 
 ---
 
@@ -38,7 +52,7 @@ Gemini still generates answers and rewrites follow-ups, so its quota still appli
 
 Updated 2026-11-04. Code is implemented and uncommitted. Start with [RAG explained simply](RAG_GUIDE.md).
 
-## Latest: local open-source embeddings
+## Historical BGE rollout
 
 User requested replacing Google embeddings after a quota error. Active/default embedding model is now **`BAAI/bge-base-en-v1.5`**, running locally on CPU through FastEmbed/ONNX. The model is downloaded to ignored `backend/.cache/embeddings/`; runtime uses cached files only. No embedding API key, GPU, external embedding server or Google embedding quota is needed. Answers and rewriting still use the existing configured Gemini models and remain subject to their quotas.
 

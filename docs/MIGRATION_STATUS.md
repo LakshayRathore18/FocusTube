@@ -1,5 +1,14 @@
 # FastAPI migration status
 
+## Transcript and embedding migration update (2026-12-05)
+
+`0004` adds `ai_content.apify_retry_after` for the optional Apify Whisper fallback. The fallback previously worked in FocusTube according to user testing. The live revision was not rechecked in this upgrade.
+
+`0005` adds the Qwen-only dimensions check to the existing RAG document metadata. The vector type remains dimension-flexible. Existing vectors and transcripts are preserved, with incompatible chunks replaced only when the video is prepared again. This session did not apply migrations to Neon or rerun live provider checks. See [rollout and rollback](RAG_GUIDE.md#configuration-and-rollout).
+
+## Earlier migration and verification record
+
+
 Updated 2026-11-05. Implementation remains uncommitted. The original database has not been touched. The separate Neon database now has Alembic revision `0003`; `alembic check` reports no model/schema differences. Video RAG is newly authorized and implemented; see [RAG status](RAG_STATUS.md) and [the beginner-friendly guide](RAG_GUIDE.md). Historical migration-only scope statements below do not defer this newly requested feature.
 
 ## Repository reorganization

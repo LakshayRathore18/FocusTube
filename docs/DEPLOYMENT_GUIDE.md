@@ -33,6 +33,22 @@ When retaining the same frontend domain, its existing origin and callback settin
 
 API proxying precedes the SPA fallback and API responses use `Cache-Control: no-store`. Allow long AI requests within the host's supported proxy timeout. Cold backend starts may exceed the browser's ten-second session timeout; retry after the backend wakes. Never put secrets in browser-visible `VITE_` variables.
 
+## Render backend build and RAG rollout
+
+On the native Python service use `backend` as Root Directory. With uv available in the build environment, use:
+
+```sh
+uv sync --locked --no-dev && uv run --no-sync python -m scripts.setup_tokenizer
+```
+
+```sh
+uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --no-access-log
+```
+
+The build includes only the pinned Qwen tokenizer, around 11 MB on disk, and the tokenizer runtime. Build-time installation keeps the asset available after Render Free spin-downs and redeploys. Cloudflare hosts Qwen inference, and optional Apify hosts Whisper. Cold starts and long, request-bound preparation can still approach hosting and proxy deadlines. Render Free resource usage under load remains to be measured. [Render Free service limits](https://render.com/docs/free)
+
+Leave `RAG_ENABLED=false` while preparing the release. Set `CLOUDFLARE_ACCOUNT_ID` and a Workers AI `CLOUDFLARE_API_TOKEN` on Render. Confirm the existing FastAPI database target, then apply the approved migrations separately from the build. Include `0004` before enabling `APIFY_API_TOKEN` and `0005` before rolling out Qwen. Check the database revision, schema and `/api/health/ready`. Enable RAG after checking the Cloudflare connection and a cached video. Check the authenticated chat through the Vercel frontend. Existing videos rebuild on demand. See the [safe rollout and rollback procedures](RAG_GUIDE.md#configuration-and-rollout).
+
 ## Verification
 
 From the repository root:

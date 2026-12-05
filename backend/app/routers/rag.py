@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ..config import get_settings
 from ..dependencies import DB, CurrentUser, owned_video
 from ..services import rag
-from ..services.rag_provider import RagError
+from ..services.rag_errors import RagError
 
 router = APIRouter(prefix="/rag", tags=["video chat"])
 

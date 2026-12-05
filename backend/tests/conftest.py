@@ -8,6 +8,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 os.environ.setdefault("AUTH_SECRET", "test-only-secret-with-at-least-32-characters")
 os.environ["APIFY_API_TOKEN"] = ""
+os.environ["CLOUDFLARE_ACCOUNT_ID"] = ""
+os.environ["CLOUDFLARE_API_TOKEN"] = ""
+os.environ["RAG_CHUNK_SIZE_TOKENS"] = "512"
+os.environ["RAG_CHUNK_OVERLAP_TOKENS"] = "64"
 
 from app.database import get_db
 from app.dependencies import hash_token
