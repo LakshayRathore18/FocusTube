@@ -3,12 +3,14 @@ import {
   ArrowRight, ArrowUp, BookOpen, Check, ChevronDown, ExternalLink,
   FileText, Lightbulb, LoaderCircle, MessageCircle, ShieldCheck, Sparkles,
 } from "lucide-react";
+import { AI_PREPARATION_TIMEOUT_MS, transcriptionErrors } from "@/lib/ai-errors";
 
 type Citation = { sourceId: string; excerpt: string; videoTitle: string; videoUrl: string };
 type Message = { role: "user" | "assistant"; content: string; citations?: Citation[]; insufficient?: boolean };
 type Preparation = "loading" | "not_prepared" | "pending" | "ready" | "failed";
 
 const ERRORS: Record<string, string> = {
+  ...transcriptionErrors,
   no_captions: "Captions are unavailable for this video. Chat needs a transcript.",
   video_unavailable: "This video's transcript is unavailable.",
   transcript_unavailable: "Could not fetch captions. Please try preparing again.",
@@ -42,13 +44,18 @@ export default function VideoChat({ videoId }: { videoId: string }) {
     const response = await fetch(`${base}/${path}`, {
       method: body ? "POST" : "GET",
       cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(path === "prepare" ? 100_000 : 65_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(path === "prepare" ? AI_PREPARATION_TIMEOUT_MS : 65_000)]),
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
-    const data = await response.json();
+    const gatewayError = path === "prepare" && (response.status === 502 || response.status === 504);
+    const data = await response.json().catch((error: unknown) => {
+      if (gatewayError) return null;
+      throw error;
+    });
     if (signal.aborted) throw new DOMException("Closed", "AbortError");
     if (!response.ok) {
+      if (gatewayError && !data?.code) return null;
       const code = data.code ?? data.error;
       const wait = response.headers.get("Retry-After");
       throw new Error((ERRORS[code] ?? "Video chat could not complete this request. Please retry.") +
@@ -92,7 +99,7 @@ export default function VideoChat({ videoId }: { videoId: string }) {
     if (preparation !== "pending" || slow) return;
     const started = Date.now();
     const timer = setInterval(() => {
-      if (Date.now() - started >= 120_000) {
+      if (Date.now() - started >= AI_PREPARATION_TIMEOUT_MS) {
         clearInterval(timer);
         setSlow(true);
         return;
@@ -128,7 +135,8 @@ export default function VideoChat({ videoId }: { videoId: string }) {
     setPreparation("pending");
     try {
       const data = await request("prepare", {});
-      setPreparation(data.status);
+      if (data) setPreparation(data.status);
+      else await refresh();
     } catch (reason) {
       if (!lifetime.current?.signal.aborted) {
         setPreparation("failed");

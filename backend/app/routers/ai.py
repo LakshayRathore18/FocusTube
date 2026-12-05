@@ -6,8 +6,9 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+from ..config import get_settings
 from ..dependencies import DB, CurrentUser
-from ..models import AIContent, Course, Video, new_id, now
+from ..models import AIContent, Course, RagDocument, Video, new_id, now
 from ..schemas import GenerateInput
 from ..services.gemini import GenerationError, generate_notes
 from ..services.transcripts import TranscriptError, get_transcript
@@ -47,7 +48,8 @@ async def generate(body: GenerateInput, db: DB, user: CurrentUser):
         await unlock(db, video_id, user_id)
         return result
     claim_id, claimed_at = new_id(), now()
-    stale_before = claimed_at - timedelta(minutes=2)
+    settings = get_settings()
+    stale_before = claimed_at - timedelta(seconds=settings.ai_claim_seconds)
     if existing:
         row_id = existing.id
         eligible = or_(
@@ -113,9 +115,14 @@ async def generate(body: GenerateInput, db: DB, user: CurrentUser):
     # No database transaction is held during the network pipeline.
     transcript = existing.transcript if existing else None
     try:
-        async with asyncio.timeout(90):
-            if not transcript:
-                transcript = await get_transcript(yt_id)
+        async with asyncio.timeout(90 + settings.transcription_time_allowance):
+            if not transcript or not transcript.strip():
+                transcript = await db.scalar(
+                    select(RagDocument.transcript).where(RagDocument.youtube_video_id == yt_id)
+                )
+                await db.commit()
+            if not transcript or not transcript.strip():
+                transcript = await get_transcript(yt_id, db=db)
             # Persist the source before generation, both for safe retries and
             # honest progress reporting. Only the current claim may advance.
             saved = await db.execute(
@@ -140,23 +147,27 @@ async def generate(body: GenerateInput, db: DB, user: CurrentUser):
         }
         result = {"status": "ready", **notes}
     except (TranscriptError, GenerationError) as exc:
-        values = {"status": "failed", "transcript": transcript}
+        values = {"status": "failed"}
         result = {"status": "failed", "reason": str(exc)}
-        if isinstance(exc, GenerationError) and str(exc) in {
+        if str(exc) in {
             "service_unavailable",
-            "rate_limited",
             "model_unavailable",
             "ai_not_configured",
             "timeout",
-        }:
+            "transcription_retry_later",
+            "transcription_timeout",
+            "transcription_not_configured",
+        } or (isinstance(exc, GenerationError) and str(exc) == "rate_limited"):
             # Provider outages/configuration must not permanently lock this video.
             values["attempts"] = AIContent.attempts - 1
     except TimeoutError:
-        values = {"status": "failed", "transcript": transcript, "attempts": AIContent.attempts - 1}
+        await db.rollback()
+        values = {"status": "failed", "attempts": AIContent.attempts - 1}
         result = {"status": "failed", "reason": "timeout"}
     except Exception:
+        await db.rollback()
         logger.error("Unexpected generation failure", extra={"claim_id": claim_id})
-        values = {"status": "failed", "transcript": transcript}
+        values = {"status": "failed"}
         result = {"status": "failed", "reason": "api_error"}
     update_result = await db.execute(
         update(AIContent)

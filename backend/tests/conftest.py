@@ -7,6 +7,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 os.environ.setdefault("AUTH_SECRET", "test-only-secret-with-at-least-32-characters")
+os.environ["APIFY_API_TOKEN"] = ""
 
 from app.database import get_db
 from app.dependencies import hash_token

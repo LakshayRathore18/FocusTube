@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from ..config import get_settings
 from ..dependencies import DB, CurrentUser, owned_course
 from ..models import AIContent, Course, Note, Video, new_id, now
 from ..schemas import ImportCourse, serialize
@@ -170,7 +171,9 @@ async def content_status(course_id: str, db: DB, user: CurrentUser):
             # SQLite tests return naive datetimes; PostgreSQL returns timezone-aware values.
             from datetime import UTC
 
-            if attempted_at.replace(tzinfo=UTC) < now() - timedelta(minutes=2):
+            if attempted_at.replace(tzinfo=UTC) < now() - timedelta(
+                seconds=get_settings().ai_claim_seconds
+            ):
                 state = "failed"
         status = "none"
         if state == "pending":

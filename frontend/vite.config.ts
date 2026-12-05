@@ -18,8 +18,8 @@ export default defineConfig(({ mode }) => {
     "/api": {
       target: process.env.BACKEND_URL ?? env.BACKEND_URL ?? "http://127.0.0.1:8000",
       changeOrigin: false,
-      timeout: 120_000,
-      proxyTimeout: 120_000,
+      timeout: 240_000,
+      proxyTimeout: 240_000,
     },
   };
   return {

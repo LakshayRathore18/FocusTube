@@ -107,6 +107,7 @@ class AIContent(Identified, Timestamps, Base):
     )
     youtube_video_id: Mapped[str] = mapped_column(String(32), unique=True)
     transcript: Mapped[str | None] = mapped_column(Text)
+    apify_retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     summary: Mapped[dict | None] = mapped_column(JSON)
     quiz: Mapped[dict | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16), default="pending")

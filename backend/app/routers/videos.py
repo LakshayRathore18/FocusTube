@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from ..config import get_settings
 from ..dependencies import DB, CurrentUser, owned_video
 from ..models import AIContent, Course, Note, Video, now
 from ..schemas import NoteInput, VideoPatch, serialize
@@ -108,16 +109,21 @@ async def ai_progress(video_id: str, db: DB, user: CurrentUser):
                 AIContent.status,
                 AIContent.last_attempted_at,
                 AIContent.transcript.is_not(None) & (AIContent.transcript != ""),
+                AIContent.apify_retry_after,
             ).where(AIContent.youtube_video_id == video.youtube_video_id)
         )
     ).first()
     if not row:
         return {"status": "not_started"}
-    state, attempted_at, has_transcript = row
+    state, attempted_at, has_transcript, apify_retry_after = row
+    if attempted_at is None and apify_retry_after is not None and state == "failed":
+        return {"status": "not_started"}
     if state == "pending" and attempted_at:
         from datetime import UTC, timedelta
 
-        if attempted_at.replace(tzinfo=UTC) < now() - timedelta(minutes=2):
+        if attempted_at.replace(tzinfo=UTC) < now() - timedelta(
+            seconds=get_settings().ai_claim_seconds
+        ):
             return {"status": "failed"}
     if state == "pending":
         return {"status": state, "stage": "content" if has_transcript else "transcript"}

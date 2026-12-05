@@ -173,7 +173,9 @@ def mock_http(monkeypatch, service, handler):
 )
 async def test_transcript_provider_failures(setup, monkeypatch, status, body, reason):
     monkeypatch.setattr(
-        transcripts, "get_settings", lambda: SimpleNamespace(supadata_api_key="test")
+        transcripts,
+        "get_settings",
+        lambda: SimpleNamespace(supadata_api_key="test", apify_api_token=""),
     )
     mock_http(monkeypatch, transcripts, lambda request: httpx.Response(status, json=body))
     with pytest.raises(TranscriptError, match=f"^{reason}$"):
@@ -182,7 +184,9 @@ async def test_transcript_provider_failures(setup, monkeypatch, status, body, re
 
 async def test_transcript_timeout_is_sanitized(setup, monkeypatch):
     monkeypatch.setattr(
-        transcripts, "get_settings", lambda: SimpleNamespace(supadata_api_key="test")
+        transcripts,
+        "get_settings",
+        lambda: SimpleNamespace(supadata_api_key="test", apify_api_token=""),
     )
 
     def timeout(request):

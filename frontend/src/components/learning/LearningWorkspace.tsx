@@ -5,7 +5,7 @@ import NoteEditor, { type NoteEditorHandle } from "@/components/notes/NoteEditor
 import QuizPlayer from "@/components/shared/QuizPlayer";
 import type { StudySummary, QuizPayload, LearningResourceType } from "@/components/course/types";
 import { useVideoChat } from "@/lib/use-video-chat";
-import { aiErrorMessage } from "@/lib/ai-errors";
+import { aiErrorMessage, AI_PREPARATION_TIMEOUT_MS, readAiGenerationResponse } from "@/lib/ai-errors";
 import AiGenerationProgress from "../course/AiGenerationProgress";
 import VideoChat from "./VideoChat";
 import styles from "./LearningWorkspace.module.css";
@@ -109,21 +109,21 @@ export default function LearningWorkspace({ videoId, youtubeVideoId, videoTitle,
     setAiGenerating(true); setAiError("");
     const signal = lifetime.current!.signal;
     try {
-      for (let attempt = 0; attempt <= 30; attempt++) {
+      const deadline = Date.now() + AI_PREPARATION_TIMEOUT_MS;
+      while (true) {
         if (signal.aborted) return;
         const response = await fetch("/api/ai/content", {
-          method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(100000)]),
+          method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(AI_PREPARATION_TIMEOUT_MS)]),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ youtubeVideoId, courseId }),
         });
-        const data = await response.json();
+        const data = await readAiGenerationResponse(response);
         if (signal.aborted) return;
-        if (!response.ok) throw new Error("Could not prepare study material. Please try again.");
         if (data.status === "ready" && data.summary && data.quiz) {
           setAiContent({ summary: data.summary, quiz: data.quiz }); return;
         }
         if (data.status !== "pending") throw new Error(aiErrorMessage(data.reason));
-        if (attempt === 30) throw new Error("Still processing. Please try again in a moment.");
+        if (Date.now() >= deadline) throw new Error("Still processing. Please try again in a moment.");
         await new Promise<void>((resolve) => {
           const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
           const timer = setTimeout(finish, 3000);

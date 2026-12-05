@@ -74,13 +74,15 @@ test("closing or switching video aborts requests and discards late answers", asy
   view.unmount();
 });
 
-test("pending polls stop after two minutes and allow explicit status refresh", async () => {
+test("pending polls cover the preparation deadline and allow explicit status refresh", async () => {
   vi.useFakeTimers();
   const fetcher = vi.fn().mockImplementation(() => Promise.resolve(response({ status: "pending" })));
   vi.stubGlobal("fetch", fetcher);
   render(<VideoChat videoId="first" />);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await act(async () => { await vi.advanceTimersByTimeAsync(123_000); });
+  expect(screen.queryByText(/Preparation is taking longer/)).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(105_000); });
   expect(screen.getByText(/Preparation is taking longer/)).toBeTruthy();
   const count = fetcher.mock.calls.length;
   await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
@@ -88,6 +90,20 @@ test("pending polls stop after two minutes and allow explicit status refresh", a
   fireEvent.click(screen.getByText("Refresh status"));
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(fetcher).toHaveBeenCalledTimes(count + 1);
+});
+
+test("a proxy timeout checks preparation status without resubmitting", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(response({ status: "not_prepared" }))
+    .mockResolvedValueOnce(new Response("Gateway timeout", { status: 504 }))
+    .mockResolvedValueOnce(response({ status: "ready" }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<VideoChat videoId="first" />);
+  fireEvent.click(await screen.findByText("Prepare video chat"));
+  expect(await screen.findByLabelText("Your question")).toBeTruthy();
+  expect(fetcher.mock.calls.map(([url]) => url.split("/").pop())).toEqual([
+    "status", "prepare", "status",
+  ]);
 });
 
 test("pending status polling never overlaps requests", async () => {

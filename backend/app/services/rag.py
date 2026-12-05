@@ -19,6 +19,16 @@ from . import rag_provider as provider
 from .transcripts import TranscriptError, get_transcript
 
 VERSION = "chars-2400-overlap-400-minilm-token240-pool-v3"
+TRANSCRIPT_ERRORS = {
+    "no_captions": ("no_captions", 422),
+    "video_unavailable": ("video_unavailable", 422),
+    "rate_limited": ("provider_quota", 429),
+    "transcription_limit": ("transcription_limit", 422),
+    "transcription_timeout": ("transcription_timeout", 504),
+    "transcription_retry_later": ("transcription_retry_later", 503),
+    "transcription_not_configured": ("transcription_not_configured", 503),
+    "transcription_failed": ("transcription_failed", 503),
+}
 
 
 def operation(phase: str, started: float, *, chunk_count: int = 0, failure: str | None = None):
@@ -157,19 +167,19 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
         RagDocument.claim_expires_at > now(),
     )
     try:
-        async with asyncio.timeout(90):
+        async with asyncio.timeout(90 + get_settings().transcription_time_allowance):
             db.expire_all()
             document = await db.get(RagDocument, document_id)
             transcript = document.transcript
-            if not transcript:
+            if not transcript or not transcript.strip():
                 transcript = await db.scalar(
                     select(AIContent.transcript).where(
                         AIContent.youtube_video_id == values["youtube_video_id"]
                     )
                 )
             await db.commit()
-            if not transcript:
-                transcript = await get_transcript(values["youtube_video_id"])
+            if not transcript or not transcript.strip():
+                transcript = await get_transcript(youtube_id, db=db)
             if not transcript.strip():
                 raise provider.RagError("no_captions", 422)
             # Save source independently, before embedding, for retries after provider failure.
@@ -226,18 +236,8 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
         if isinstance(exc, provider.RagError):
             safe = exc
         elif isinstance(exc, TranscriptError):
-            reason = str(exc)
             safe = provider.RagError(
-                reason
-                if reason in {"no_captions", "video_unavailable"}
-                else "provider_quota"
-                if reason == "rate_limited"
-                else "transcript_unavailable",
-                422
-                if reason in {"no_captions", "video_unavailable"}
-                else 429
-                if reason == "rate_limited"
-                else 503,
+                *TRANSCRIPT_ERRORS.get(str(exc), ("transcript_unavailable", 503))
             )
         else:
             safe = provider.provider_error(exc)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, LoaderCircle } from "lucide-react";
+import { AI_PREPARATION_TIMEOUT_MS } from "@/lib/ai-errors";
 
 type Progress = "starting" | "transcript" | "content" | "ready" | "failed" | "waiting";
 
@@ -9,7 +10,7 @@ export default function AiGenerationProgress({ videoId }: { videoId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
+    const deadline = Date.now() + AI_PREPARATION_TIMEOUT_MS;
     async function refresh() {
       let finished = false;
       try {
@@ -30,7 +31,7 @@ export default function AiGenerationProgress({ videoId }: { videoId: string }) {
         // Progress is optional; the generation request owns success/errors.
       }
       if (controller.signal.aborted || finished) return;
-      if (++attempts >= 50) {
+      if (Date.now() >= deadline) {
         setStage("waiting");
         return;
       }

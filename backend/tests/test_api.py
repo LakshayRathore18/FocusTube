@@ -250,7 +250,7 @@ async def test_ai_generation_cache_and_library(setup, monkeypatch):
     client, factory, _ = setup
     calls = []
 
-    async def transcript(_):
+    async def transcript(_, *, db):
         return "transcript " * 3000
 
     async def generate(text):
@@ -288,7 +288,7 @@ async def test_ai_retries_and_stale_claim(setup, monkeypatch):
         )
         await db.commit()
 
-    async def fail(_):
+    async def fail(_, *, db):
         raise TranscriptError("no_captions")
 
     monkeypatch.setattr(ai, "get_transcript", fail)
@@ -310,7 +310,7 @@ async def test_ai_provider_failure_does_not_exhaust_video(setup, monkeypatch, re
     client, factory, _ = setup
     transcript_calls = []
 
-    async def transcript(_):
+    async def transcript(_, *, db):
         transcript_calls.append(1)
         return "transcript " * 10
 
@@ -350,7 +350,7 @@ async def test_ai_concurrent_requests_only_generate_once(setup, monkeypatch, ret
     started, finish = asyncio.Event(), asyncio.Event()
     calls = []
 
-    async def transcript(_):
+    async def transcript(_, *, db):
         calls.append(1)
         started.set()
         await finish.wait()
@@ -377,7 +377,7 @@ async def test_ai_concurrent_requests_only_generate_once(setup, monkeypatch, ret
 async def test_ai_pipeline_timeout_remains_retryable(setup, monkeypatch):
     client, factory, _ = setup
 
-    async def timeout(_):
+    async def timeout(_, *, db):
         raise TimeoutError
 
     monkeypatch.setattr(ai, "get_transcript", timeout)
@@ -406,7 +406,7 @@ async def test_ai_exhausted_stale_claim_does_not_retry(setup, monkeypatch):
         )
         await db.commit()
 
-    async def unexpected(_):
+    async def unexpected(_, *, db):
         pytest.fail("An exhausted claim must not invoke a provider")
 
     monkeypatch.setattr(ai, "get_transcript", unexpected)
@@ -422,7 +422,7 @@ async def test_ai_replaced_worker_cannot_publish_or_unlock(setup, monkeypatch):
     client, factory, _ = setup
     started, finish = asyncio.Event(), asyncio.Event()
 
-    async def transcript(_):
+    async def transcript(_, *, db):
         started.set()
         await finish.wait()
         return "transcript " * 10
@@ -456,7 +456,7 @@ async def test_ai_progress_tracks_real_phases_without_unlock_or_source_leak(setu
     transcript_started, transcript_finish = asyncio.Event(), asyncio.Event()
     generation_started, generation_finish = asyncio.Event(), asyncio.Event()
 
-    async def transcript(_):
+    async def transcript(_, *, db):
         transcript_started.set()
         await transcript_finish.wait()
         return "private full transcript " * 1000

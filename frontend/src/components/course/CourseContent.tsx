@@ -11,7 +11,7 @@ import VideoPlayerModal from "./VideoPlayerModal";
 import AIContentModal from "./AIContentModal";
 import AiGenerationProgress from "./AiGenerationProgress";
 import SyncButton from "./SyncButton";
-import { aiErrorMessage } from "@/lib/ai-errors";
+import { aiErrorMessage, AI_PREPARATION_TIMEOUT_MS, readAiGenerationResponse } from "@/lib/ai-errors";
 import { useVideoChat } from "@/lib/use-video-chat";
 
 const LearningWorkspace = lazy(() => import("../learning/LearningWorkspace"));
@@ -19,7 +19,7 @@ const LearningWorkspace = lazy(() => import("../learning/LearningWorkspace"));
 // ─── Main component ─────────────────────────────────────────────────────────
 
 const POLL_INTERVAL_MS = 2000;
-const MAX_POLL_ATTEMPTS = 45;
+const MAX_POLL_ATTEMPTS = Math.ceil(AI_PREPARATION_TIMEOUT_MS / POLL_INTERVAL_MS);
 
 export default function CourseContent({ course, playVideoId }: { course: Course; playVideoId?: string }) {
   const navigate = useNavigate();
@@ -162,13 +162,11 @@ export default function CourseContent({ course, playVideoId }: { course: Course;
     try {
       const res = await fetch("/api/ai/content", {
         method: "POST",
-        signal: AbortSignal.timeout(100_000),
+        signal: AbortSignal.timeout(AI_PREPARATION_TIMEOUT_MS),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ youtubeVideoId: video.youtubeVideoId, courseId: course.id }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Could not generate AI content");
-      handleGenerationResponse(video, data);
+      handleGenerationResponse(video, await readAiGenerationResponse(res));
     } catch (err) {
       setAiGenStates((prev) => ({
         ...prev,
@@ -222,13 +220,11 @@ export default function CourseContent({ course, playVideoId }: { course: Course;
         inFlight = true;
         const res = await fetch("/api/ai/content", {
           method: "POST",
-          signal: AbortSignal.timeout(100_000),
+          signal: AbortSignal.timeout(AI_PREPARATION_TIMEOUT_MS),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ youtubeVideoId: video.youtubeVideoId, courseId: course.id }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? "Could not check AI generation");
-        handleGenerationResponse(video, data);
+        handleGenerationResponse(video, await readAiGenerationResponse(res));
       } catch (err) {
         stopPolling(video.id);
         setAiGenStates((prev) => ({
