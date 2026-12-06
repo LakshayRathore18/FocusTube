@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 
 from app.config import QWEN_DIMENSIONS, get_settings
 from app.database import get_db
@@ -55,6 +55,65 @@ async def ready(client):
     response = await client.post(BASE + "/prepare")
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ready"
+
+
+def test_rrf_uses_one_based_ranks_and_counts_each_chunk_once_per_list():
+    a, b, c, d = [RagChunk(id=key, position=pos) for pos, key in enumerate("abcd")]
+    # a: 1/61, b: 1/62 + 1/61, c: 1/63 + 1/63, d: 1/62.
+    assert rag.fuse_rankings([a, b, c, a], [b, d, c], 60) == [b, c, a, d]
+    # Equal scores use position, then ID.
+    d.position = a.position
+    assert rag.fuse_rankings([d, a], [a, d], 60) == [a, d]
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "empty", "error", "disabled"])
+async def test_hybrid_candidates_top_k_and_dense_fallback(setup, monkeypatch, mode, caplog):
+    _, factory, _ = setup
+    settings = get_settings()
+    monkeypatch.setattr(settings, "rag_hybrid_search_enabled", mode != "disabled")
+    monkeypatch.setattr(settings, "rag_dense_candidates", 20)
+    monkeypatch.setattr(settings, "rag_bm25_candidates", 20)
+    dense = [
+        RagChunk(
+            id=str(i), position=i, text=f"passage {i}", start_offset=i * 20, end_offset=i * 20 + 9
+        )
+        for i in range(20)
+    ]
+
+    async def search_dense(db, document_id, vector, limit=rag.TOP_K):
+        return dense[:limit]
+
+    async def search_bm25(db, document_id, query, limit):
+        if mode == "error":
+            await db.execute(
+                text("SELECT absent_column FROM absent_table /* private transcript */")
+            )
+        return [dense[10]] if mode == "hybrid" else []
+
+    dense_mock = AsyncMock(side_effect=search_dense)
+    lexical_mock = AsyncMock(side_effect=search_bm25)
+    monkeypatch.setattr(rag, "retrieve", dense_mock)
+    monkeypatch.setattr(rag, "retrieve_bm25", lexical_mock)
+    caplog.set_level("INFO", logger="focustube")
+    async with factory() as db:
+        # Simulate PostgreSQL dispatch with provider-free SQLite savepoint mechanics.
+        with monkeypatch.context() as context:
+            context.setattr(db.bind.dialect, "name", "postgresql")
+            result = await rag.retrieve_passages(
+                db, "owned", VECTOR, "Explain authentication", "OIDC?"
+            )
+        assert await db.scalar(text("SELECT 1")) == 1
+    if mode == "disabled":
+        dense_mock.assert_awaited_once_with(db, "owned", VECTOR)
+        lexical_mock.assert_not_awaited()
+    else:
+        dense_mock.assert_awaited_once_with(db, "owned", VECTOR, 20)
+        lexical_mock.assert_awaited_once_with(db, "owned", "Explain authentication\nOIDC?", 20)
+    assert result == ([dense[10], *dense[:5]] if mode == "hybrid" else dense[:6])
+    assert result[0].text and result[0].end_offset - result[0].start_offset == 9
+    if mode == "error":
+        assert '"failure_category": "database_error"' in caplog.text
+        assert "private transcript" not in caplog.text
 
 
 async def test_full_transcript_and_summary_independence(setup):
@@ -120,8 +179,10 @@ async def test_missing_cloudflare_config_fails_before_other_provider_calls(setup
     "method, suffix, body",
     [("GET", "/status", None), ("POST", "/prepare", None), ("POST", "/ask", {"question": "What?"})],
 )
-async def test_auth_and_ownership_before_shared_cache(setup, method, suffix, body):
+async def test_auth_and_ownership_before_shared_cache(setup, monkeypatch, method, suffix, body):
     client, _, _ = setup
+    retrieve = AsyncMock()
+    monkeypatch.setattr(rag, "retrieve_passages", retrieve)
     response = await client.request(method, "/api/rag/videos/video-b" + suffix, json=body)
     assert response.status_code == 404
     client.cookies.clear()
@@ -129,6 +190,7 @@ async def test_auth_and_ownership_before_shared_cache(setup, method, suffix, bod
     rag.get_transcript.assert_not_awaited()
     embeddings.embed_documents.assert_not_awaited()
     embeddings.embed_query.assert_not_awaited()
+    retrieve.assert_not_awaited()
     provider.answer.assert_not_awaited()
 
 

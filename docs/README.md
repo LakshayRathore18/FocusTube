@@ -9,7 +9,7 @@ Start with the [repository README](../README.md) for installation, environment v
 | [Development](DEVELOPMENT.md) | Daily commands, checks, environment handling, and troubleshooting |
 | [Architecture](ARCHITECTURE.md) | Authentication, data ownership, provider flow, and boundaries |
 | [API contracts](API.md) | Endpoints, request/response shapes, and authorization |
-| [RAG explained simply](RAG_GUIDE.md) | Cache-first transcript and Qwen pipelines, setup, reindexing and rollback |
+| [RAG explained simply](RAG_GUIDE.md) | Cache-first ingestion, dense and BM25 search, rank fusion, rollout and index maintenance |
 | [RAG status](RAG_STATUS.md) | RAG checks, local rollout and remaining limitations |
 | [RAG plan](RAG_IMPLEMENTATION_PLAN.md) | Historical first-version scope and implementation requirements |
 | [Verification status](MIGRATION_STATUS.md) | Completed checks and remaining migration work |

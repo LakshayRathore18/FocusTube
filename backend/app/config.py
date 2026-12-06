@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_model: str = "gemini-2.5-flash"
     rag_enabled: bool = False
+    rag_hybrid_search_enabled: bool = True
+    rag_dense_candidates: int = Field(default=20, ge=6)
+    rag_bm25_candidates: int = Field(default=20, ge=1, le=65535)
+    rag_rrf_k: int = Field(default=60, ge=1)
     cloudflare_account_id: str = Field(default="", repr=False)
     cloudflare_api_token: str = Field(default="", repr=False)
     rag_chunk_size_tokens: int = Field(

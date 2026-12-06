@@ -7,9 +7,10 @@ import logging
 from datetime import UTC, timedelta
 from time import monotonic
 
-from sqlalchemy import and_, case, delete, or_, select, update
+from sqlalchemy import and_, case, delete, func, literal_column, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import QWEN_DIMENSIONS, QWEN_MODEL, get_settings
@@ -30,6 +31,7 @@ TRANSCRIPT_ERRORS = {
     "transcription_not_configured": ("transcription_not_configured", 503),
     "transcription_failed": ("transcription_failed", 503),
 }
+TOP_K = 6
 
 
 def operation(phase: str, started: float, *, chunk_count: int = 0, failure: str | None = None):
@@ -251,31 +253,101 @@ async def prepare(db: AsyncSession, video: Video) -> dict:
         raise safe from None
 
 
-async def retrieve(db: AsyncSession, document_id: str, vector: list[float]) -> list[RagChunk]:
-    statement = (
-        select(RagChunk)
-        .join(RagDocument)
+def ready_chunks(document_id: str):
+    ready = (
+        select(RagDocument.id)
         .where(
-            RagChunk.document_id == document_id,
+            RagDocument.id == document_id,
             RagDocument.state == "ready",
             RagDocument.indexing_version == indexing_version(),
             RagDocument.embedding_model == QWEN_MODEL,
             RagDocument.embedding_dimensions == QWEN_DIMENSIONS,
         )
+        .exists()
     )
+    return select(RagChunk).where(RagChunk.document_id == document_id, ready)
+
+
+async def retrieve(
+    db: AsyncSession, document_id: str, vector: list[float], limit: int = TOP_K
+) -> list[RagChunk]:
+    statement = ready_chunks(document_id)
     if db.bind.dialect.name == "postgresql":
         return list(
             await db.scalars(
                 statement.order_by(
                     RagChunk.embedding.cosine_distance(vector), RagChunk.position
-                ).limit(6)
+                ).limit(limit)
             )
         )
     # Test-only fallback: PostgreSQL distance/operator behavior needs separate integration checks.
     rows = list(await db.scalars(statement))
     return sorted(
         rows, key=lambda row: (-sum(a * b for a, b in zip(row.embedding, vector)), row.position)
-    )[:6]
+    )[:limit]
+
+
+def bm25_statement(document_id: str, query: str, limit: int):
+    score = literal_column("rag_chunks.search_terms").op("<@>")(
+        func.to_bm25query(
+            func.to_tsvector(literal_column("'pg_catalog.simple'::regconfig"), query),
+            literal_column("'rag_chunks_bm25'::regclass"),
+        )
+    )
+    return (
+        ready_chunks(document_id).where(score < 0).order_by(score, RagChunk.position).limit(limit)
+    )
+
+
+async def retrieve_bm25(
+    db: AsyncSession, document_id: str, query: str, limit: int
+) -> list[RagChunk]:
+    # Transaction-local settings also work with a transaction-pooled Neon connection.
+    await db.execute(text("SET LOCAL lakebase_bm25.prefilter = on"))
+    await db.scalar(select(func.set_config("lakebase_bm25.default_limit", str(limit), True)))
+    return list(await db.scalars(bm25_statement(document_id, query, limit)))
+
+
+def fuse_rankings(dense: list[RagChunk], lexical: list[RagChunk], k: int) -> list[RagChunk]:
+    scores: dict[str, float] = {}
+    chunks_by_id: dict[str, RagChunk] = {}
+    for ranking in (dense, lexical):
+        seen = set()
+        for rank, chunk in enumerate(ranking, 1):
+            if chunk.id in seen:
+                continue
+            seen.add(chunk.id)
+            chunks_by_id.setdefault(chunk.id, chunk)
+            scores[chunk.id] = scores.get(chunk.id, 0.0) + 1 / (k + rank)
+    return sorted(
+        chunks_by_id.values(), key=lambda chunk: (-scores[chunk.id], chunk.position, chunk.id)
+    )
+
+
+async def retrieve_passages(
+    db: AsyncSession, document_id: str, vector: list[float], rewritten: str, original: str
+) -> list[RagChunk]:
+    settings = get_settings()
+    if not settings.rag_hybrid_search_enabled or db.bind.dialect.name != "postgresql":
+        return await retrieve(db, document_id, vector)
+
+    dense = await retrieve(db, document_id, vector, settings.rag_dense_candidates)
+    # Keep literal names and identifiers when the rewrite paraphrases or drops them.
+    query = rewritten if rewritten == original else f"{rewritten}\n{original}"
+    started = monotonic()
+    try:
+        async with db.begin_nested():
+            lexical = await retrieve_bm25(db, document_id, query, settings.rag_bm25_candidates)
+    except DBAPIError as exc:
+        operation("retrieve_bm25", started, failure="database_error")
+        if exc.connection_invalidated:
+            await db.rollback()
+            return await retrieve(db, document_id, vector)
+        return dense[:TOP_K]
+    operation("retrieve_bm25", started, chunk_count=len(lexical))
+    if not lexical:
+        return dense[:TOP_K]
+    return fuse_rankings(dense, lexical, settings.rag_rrf_k)[:TOP_K]
 
 
 async def ask(db: AsyncSession, video: Video, question: str, history: list[dict]) -> dict:
@@ -289,7 +361,7 @@ async def ask(db: AsyncSession, video: Video, question: str, history: list[dict]
         await db.commit()
         retrieval_question = await provider.rewrite(question, history)
         vector = await embeddings.embed_query(retrieval_question)
-        records = await retrieve(db, document_id, vector)
+        records = await retrieve_passages(db, document_id, vector, retrieval_question, question)
         passages = [{"id": f"S{i + 1}", "text": row.text} for i, row in enumerate(records)]
         await db.commit()
         if not passages:

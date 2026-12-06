@@ -2,7 +2,7 @@
 
 FastAPI owns Google OAuth, database sessions, course/video/progress APIs, personal notes, statistics, playlist imports, transcripts, and AI generation. SQLAlchemy/psycopg access PostgreSQL; Alembic manages schema changes.
 
-Video chat uses the independent RAG router and Cloudflare Workers AI for Qwen3 1,024-dimensional embeddings. PostgreSQL stores vectors through pgvector. Revisions `0002` and `0003` add storage and allow mixed dimensions. Revision `0004` adds the shared Apify cooldown and `0005` validates Qwen's dimensions in index metadata.
+Video chat uses the independent RAG router and Cloudflare Workers AI for Qwen3 1,024-dimensional embeddings. PostgreSQL stores vectors through pgvector. Revisions `0002` and `0003` add storage and allow mixed dimensions. Revision `0004` adds the shared Apify cooldown, `0005` validates Qwen's dimensions, and `0006` builds a native BM25 index from saved text using `lakebase_text` on PostgreSQL 16+. Hybrid retrieval fuses exact cosine and BM25 rankings. Set `RAG_HYBRID_SEARCH_ENABLED=false` for dense-only retrieval. [RAG setup and verification](../docs/RAG_GUIDE.md#configuration-and-rollout)
 
 Run `uv sync --locked` and `python -m scripts.setup_tokenizer` from this directory using the backend virtual environment. Set the backend-only credentials and chunk settings in `.env` using `.env.example`. RAG reuses cached transcripts and indexes that match the current model and split settings. For fresh transcripts it uses Supadata native captions and optional Apify Whisper. See the [RAG guide](../docs/RAG_GUIDE.md) for safe rollout, reindexing and rollback, and [architecture](../docs/ARCHITECTURE.md#transcript-extraction) for fallback policy.
 

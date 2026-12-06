@@ -85,15 +85,15 @@ After a build, `node frontend/scripts/check-proxy.mjs` from root starts an isola
 
 Install dependencies and run `python -m scripts.setup_tokenizer` from `backend/` in the backend virtual environment. This fetches the revision-pinned, checksummed Qwen tokenizer into the ignored build cache. Runtime startup and tests use the installed asset without any inference network calls for tokenization. Complete this setup before running the chunking and RAG tests.
 
-Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for Qwen3. Set `GEMINI_API_KEY` for chat answers and study materials and `SUPADATA_API_KEY` for fresh captions. `APIFY_API_TOKEN` optionally enables Whisper fallback. Its actor deadline and cost ceiling are set with `APIFY_RUN_TIMEOUT_SECONDS` and `APIFY_MAX_TOTAL_CHARGE_USD`. Keep these variables in `backend/.env`. RAG defaults to disabled. Review the [transcript policy](ARCHITECTURE.md#transcript-extraction) and [RAG rollout](RAG_GUIDE.md#configuration-and-rollout) before enabling it. Confirm the target and apply `0004` and `0005` where pending.
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for Qwen3. Set `GEMINI_API_KEY` for chat answers and study materials and `SUPADATA_API_KEY` for fresh captions. `APIFY_API_TOKEN` optionally enables Whisper fallback. Its actor deadline and cost ceiling are set with `APIFY_RUN_TIMEOUT_SECONDS` and `APIFY_MAX_TOTAL_CHARGE_USD`. Keep these variables in `backend/.env`. RAG defaults to disabled. Hybrid retrieval requires revision `0006` on a confirmed PostgreSQL 16+ target with `lakebase_text`. A development database without the extension can use `0005` with `RAG_HYBRID_SEARCH_ENABLED=false`. [Transcript policy](ARCHITECTURE.md#transcript-extraction), [RAG rollout](RAG_GUIDE.md#configuration-and-rollout)
 
 Backend pytest uses temporary SQLite databases and mocked inference and transcript providers. Run `npm.cmd run test` from the repository root for frontend tests. The following are explicit operator checks from `backend/`:
 
 | Command | Operation |
 | --- | --- |
 | `python -m scripts.check_rag` | Read-only guarded database check and sample Cloudflare requests. |
-| `python -m scripts.benchmark_rag --live` | Cloudflare-only multilingual retrieval examples. |
-| `python -m scripts.verify_rag_postgres` | Creates or reuses dedicated `focustube_rag_test`, applies additive migrations and verifies pgvector and concurrency with mocked providers. |
+| `python -m scripts.benchmark_rag --live` | Compare dense, BM25 and RRF on labeled examples in the isolated PostgreSQL test database. Uses Cloudflare quota. |
+| `python -m scripts.verify_rag_postgres` | Uses dedicated `focustube_rag_test` for additive migration, vector, BM25 and concurrency checks with mocked providers. Pass `--fresh` for the separate fresh-install database. |
 | `python -m scripts.smoke_rag` | Tests authenticated RAG APIs through ASGI using temporary accounts, the active database and real providers. Retains the shared index. |
 
 Explicit checks that use providers consume quota. The PostgreSQL verifier cleans up its temporary rows and retains its isolated schema. Confirm the database target and authorization before any database-writing check. Review [verification status](RAG_STATUS.md) for the latest recorded results.

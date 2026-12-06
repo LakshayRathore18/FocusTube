@@ -42,7 +42,7 @@ Watch lessons, track your progress, take rich text notes, and study with AI summ
 | Database | PostgreSQL / Neon, SQLAlchemy, psycopg, Alembic |
 | Authentication | Google OAuth/OIDC through Authlib, database-backed sessions |
 | Content and AI | YouTube Data API, Supadata native captions, optional Apify Whisper, Google Gemini |
-| Video retrieval | pgvector, Cloudflare Workers AI Qwen3 embeddings |
+| Video retrieval | pgvector exact cosine, Cloudflare Workers AI Qwen3 embeddings, `lakebase_text` BM25, reciprocal rank fusion |
 | Checks | ESLint, TypeScript, Vitest, Ruff, pytest |
 
 React handles the interface and browser navigation. Vite forwards `/api/*` to FastAPI in development and local preview; production hosting must configure that proxy separately. FastAPI owns authentication, authorization, database access, and provider calls. Database and provider credentials stay on the backend.
@@ -78,7 +78,7 @@ The commands below use **Windows PowerShell** and native processes; Docker is no
 
 - Node.js 20.19+ or 22.12+ (a supported Node 22 release is recommended), with npm.
 - Python **3.12 or newer** and `uv`.
-- A separate PostgreSQL database, such as a new Neon database. Video chat also requires pgvector support.
+- A separate PostgreSQL database. For the latest schema use PostgreSQL 16+ with pgvector and Neon `lakebase_text` support.
 - Google OAuth credentials, a YouTube Data API key, and Supadata/Gemini API keys for transcript and AI features.
 
 ### 2. Install dependencies
@@ -127,7 +127,9 @@ In `backend/.env`, configure the following:
 | `GEMINI_API_KEY` | Gemini generation key |
 | `GEMINI_MODEL` | Primary generation model; see the backend template for the current default |
 | `GEMINI_FALLBACK_MODEL` | Alternate generation model; set empty to disable fallback |
-| `RAG_ENABLED` | `false` by default; enable after completing video-chat setup |
+| `RAG_ENABLED` | `false` by default. Enable after completing video-chat setup |
+| `RAG_HYBRID_SEARCH_ENABLED` | `true` by default. Set `false` for exact dense-only retrieval |
+| `RAG_DENSE_CANDIDATES`, `RAG_BM25_CANDIDATES`, `RAG_RRF_K` | Hybrid starting values of 20, 20 and 60, with six final passages |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Required for chat embeddings with Workers AI |
 | `RAG_CHUNK_SIZE_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | Initial Qwen tokenizer settings of 512 and 64 |
 | `APIFY_API_TOKEN` | Optional Whisper fallback when native captions are unavailable |
@@ -192,9 +194,9 @@ Sign in with Google, import a YouTube playlist in **Courses**, and open a lesson
 
 ## Enable video chat
 
-Video chat uses Cloudflare Qwen3 to retrieve transcript passages and Gemini to answer from them.
+Video chat finds evidence with Qwen3 exact cosine search and native PostgreSQL BM25, fuses their rankings, and asks Gemini to answer from up to six passages.
 
-1. Confirm the intended FastAPI database and apply the latest approved migrations, including `0004` for the Apify retry deadline and `0005` for Qwen metadata.
+1. Confirm the intended FastAPI database and apply the latest approved migrations. Revision `0006` requires PostgreSQL 16+ and Neon `lakebase_text`. It indexes existing text without re-embedding. Follow the RAG guide for [preflight and rollback](docs/RAG_GUIDE.md#configuration-and-rollout).
 2. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `backend/.env`. From `backend/`, install the pinned tokenizer:
 
    ```powershell

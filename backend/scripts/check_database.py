@@ -32,6 +32,19 @@ async def check():
     )
     try:
         async with engine.connect() as connection:
+            postgres_version = await connection.scalar(text("SHOW server_version_num"))
+            lakebase_text = (
+                (
+                    await connection.execute(
+                        text("""
+                        SELECT default_version, installed_version
+                        FROM pg_available_extensions WHERE name = 'lakebase_text'
+                    """)
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
             tables = (
                 await connection.execute(
                     text(
@@ -58,6 +71,8 @@ async def check():
                 json.dumps(
                     {
                         "connected": True,
+                        "postgres_version_num": int(postgres_version),
+                        "lakebase_text": dict(lakebase_text) if lakebase_text else None,
                         "separate_from_archived_target": True,
                         "empty": not tables,
                         "tables": [f"{schema}.{name}" for schema, name in tables],

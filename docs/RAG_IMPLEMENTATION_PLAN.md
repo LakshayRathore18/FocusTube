@@ -2,6 +2,8 @@
 
 This is the historical v1 plan. Current implementation follows [RAG guide](RAG_GUIDE.md) and [architecture](ARCHITECTURE.md). The original Gemini embedding integration was followed by local BGE and MiniLM. The current Qwen3 release uses Cloudflare, 1,024-dimensional vectors, pinned tokenizer-based 512/64 chunking and optional Apify Whisper after a native-caption miss. Revision `0005` preserves existing vectors and old indexes rebuild on demand. The settings, provider calls and dimensions in the original plan below describe the initial version.
 
+The current hybrid upgrade uses `lakebase_text` BM25, exact pgvector cosine distance and RRF for one ready video document. Revision `0006` builds a lexical index from stored chunk text. Compare dense, BM25 and hybrid with labeled evidence before tuning candidate counts or expanding retrieval. [Current rollout and evaluation](RAG_GUIDE.md#configuration-and-rollout)
+
 ## 1. Goal and agreed behavior
 
 Add **Ask this video** so users can ask questions about a video in their imported courses and receive answers grounded in its full transcript.

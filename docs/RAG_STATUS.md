@@ -1,5 +1,21 @@
 # Video RAG status
 
+## Hybrid retrieval and native BM25 (2026-12-05)
+
+Revision `0006` adds the generated `pg_catalog.simple` lexemes and native BM25 index. Ask AI fuses candidates from exact pgvector cosine distance and BM25 with RRF. Dense-only is available through `RAG_HYBRID_SEARCH_ENABLED=false`. A read-only check on 2026-12-06 confirmed `0006` and `lakebase_text` 0.1.3 on the active FastAPI database. [Rollout and rollback](RAG_GUIDE.md#configuration-and-rollout)
+
+The backend suite passed 208 SQLite/mocked-provider tests. Ruff and Alembic offline SQL generation passed. The two isolated Neon PostgreSQL 18.7 databases passed the populated and fresh migrations, Alembic schema checks, multilingual and technical tokenization, filtered ranking, immediate insert visibility in the test corpus, deletion, reindexing, savepoint recovery, exact vector ranking and concurrent claims/throttling. Synthetic rows were removed. This checks PostgreSQL behavior in the test corpus. Statistics freshness under sustained writes, active rollout, authenticated hosted chat and factual answer quality remain to be verified.
+
+The optional live Cloudflare benchmark used ten synthetic passages and eight labeled questions. Timings measure retrieval SQL and fusion on the same connection and exclude provider embedding, production savepoint overhead, and answer generation.
+
+| Retrieval | Hits@1 | Recall@6 | MRR@6 | Mean retrieval |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 8/8 | 1.000 | 1.000 | 404.2 ms |
+| BM25 | 6/8 | 0.750 | 0.750 | 238.3 ms |
+| Hybrid | 8/8 | 1.000 | 1.000 | 411.9 ms |
+
+Dense and hybrid tied. BM25 missed both cross-script cases. This small set checks that all three modes run and does not establish quality or latency on representative videos.
+
 ## Qwen3 and transcript fallback (2026-12-05)
 
 The current implementation uses Cloudflare Workers AI Qwen3 embeddings, 1,024 dimensions, pinned tokenization and configurable token-based chunking with 512/64 defaults. The Supadata-first, cache-first transcript flow includes optional Apify Whisper after recognized caption absence. The previously reported user Apify test predates this upgrade.
