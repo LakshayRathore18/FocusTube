@@ -1,3 +1,7 @@
+# Optional Cloudflare cross-encoder reranking - 2026-12-06
+
+Video chat can score up to 15 fused chunks using the existing standalone query and Cloudflare Workers AI BGE. It trims oversized passages to the remaining BGE token budget for scoring and forwards six original chunks to Gemini. It keeps RRF order on failure and skips calls in dense-only mode. The source default is disabled. Install the pinned BGE tokenizer before testing. Revision `0006` and compatible prepared documents are sufficient. The paired benchmark supports synthetic fixtures or reviewed transcript chunks with relevance labels and reports truncation and fallback rates. [Rollout](../RAG_GUIDE.md#enable-or-roll-back-reranking), [verification](../RAG_STATUS.md#optional-cross-encoder-reranking)
+
 # Cloudflare Qwen3 RAG and transcript documentation - 2026-12-05
 
 Video chat now uses Cloudflare Workers AI Qwen3 with 1,024-dimensional embeddings and pinned tokenizer data. The configurable 512-token chunks and up-to-64-token overlap preserve source offsets. Revision `0005` adds a Qwen metadata dimension check and leaves existing vectors and transcript caches intact. Prepare videos again on demand. Supadata native captions and optional Apify Whisper retain their existing behavior, including the migration `0004` retry deadline.

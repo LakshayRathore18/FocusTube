@@ -13,12 +13,13 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..config import QWEN_DIMENSIONS, QWEN_MODEL, get_settings
+from ..config import QWEN_DIMENSIONS, QWEN_MODEL, RAG_TOP_K, get_settings
 from ..models import AIContent, RagChunk, RagDocument, RagRateLimit, Video, new_id, now
 from . import rag_embeddings as embeddings
 from . import rag_provider as provider
 from .rag_chunking import TOKENIZER_REVISION, chunks
 from .rag_errors import RagError
+from .rag_reranking import CloudflareReranker, rerank
 from .transcripts import TranscriptError, get_transcript
 
 TRANSCRIPT_ERRORS = {
@@ -31,7 +32,7 @@ TRANSCRIPT_ERRORS = {
     "transcription_not_configured": ("transcription_not_configured", 503),
     "transcription_failed": ("transcription_failed", 503),
 }
-TOP_K = 6
+TOP_K = RAG_TOP_K
 
 
 def operation(phase: str, started: float, *, chunk_count: int = 0, failure: str | None = None):
@@ -324,12 +325,19 @@ def fuse_rankings(dense: list[RagChunk], lexical: list[RagChunk], k: int) -> lis
     )
 
 
-async def retrieve_passages(
-    db: AsyncSession, document_id: str, vector: list[float], rewritten: str, original: str
-) -> list[RagChunk]:
+async def retrieve_ranked(
+    db: AsyncSession,
+    document_id: str,
+    vector: list[float],
+    rewritten: str,
+    original: str,
+    *,
+    hybrid_limit: int,
+) -> tuple[list[RagChunk], bool]:
+    """Return ordered chunks and whether both retrieval methods contributed."""
     settings = get_settings()
     if not settings.rag_hybrid_search_enabled or db.bind.dialect.name != "postgresql":
-        return await retrieve(db, document_id, vector)
+        return await retrieve(db, document_id, vector), False
 
     dense = await retrieve(db, document_id, vector, settings.rag_dense_candidates)
     # Keep literal names and identifiers when the rewrite paraphrases or drops them.
@@ -342,15 +350,25 @@ async def retrieve_passages(
         operation("retrieve_bm25", started, failure="database_error")
         if exc.connection_invalidated:
             await db.rollback()
-            return await retrieve(db, document_id, vector)
-        return dense[:TOP_K]
+            return await retrieve(db, document_id, vector), False
+        return dense[:TOP_K], False
     operation("retrieve_bm25", started, chunk_count=len(lexical))
     if not lexical:
-        return dense[:TOP_K]
-    return fuse_rankings(dense, lexical, settings.rag_rrf_k)[:TOP_K]
+        return dense[:TOP_K], False
+    return fuse_rankings(dense, lexical, settings.rag_rrf_k)[:hybrid_limit], bool(dense)
+
+
+async def retrieve_passages(
+    db: AsyncSession, document_id: str, vector: list[float], rewritten: str, original: str
+) -> list[RagChunk]:
+    records, _ = await retrieve_ranked(
+        db, document_id, vector, rewritten, original, hybrid_limit=TOP_K
+    )
+    return records
 
 
 async def ask(db: AsyncSession, video: Video, question: str, history: list[dict]) -> dict:
+    settings = get_settings()
     async with asyncio.timeout(60):
         document = await document_for(db, video.youtube_video_id)
         if not document or status(document)["status"] != "ready":
@@ -361,9 +379,23 @@ async def ask(db: AsyncSession, video: Video, question: str, history: list[dict]
         await db.commit()
         retrieval_question = await provider.rewrite(question, history)
         vector = await embeddings.embed_query(retrieval_question)
-        records = await retrieve_passages(db, document_id, vector, retrieval_question, question)
-        passages = [{"id": f"S{i + 1}", "text": row.text} for i, row in enumerate(records)]
+        records, hybrid = await retrieve_ranked(
+            db,
+            document_id,
+            vector,
+            retrieval_question,
+            question,
+            hybrid_limit=settings.rag_rerank_candidates if settings.rag_rerank_enabled else TOP_K,
+        )
         await db.commit()
+        if settings.rag_rerank_enabled and hybrid:
+            run = await rerank(
+                CloudflareReranker(settings.rag_rerank_model, settings.rag_rerank_timeout_seconds),
+                retrieval_question,
+                [row.text for row in records],
+            )
+            records = [records[index] for index in run.order[:TOP_K]]
+        passages = [{"id": f"S{i + 1}", "text": row.text} for i, row in enumerate(records[:TOP_K])]
         if not passages:
             raise RagError("not_prepared", 409)
         result = await provider.answer(question, history, passages)

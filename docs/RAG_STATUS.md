@@ -1,5 +1,21 @@
 # Video RAG status
 
+## Optional cross-encoder reranking
+
+The backend can rerank up to 15 unique RRF candidates from one owned, compatible, ready video, then send six original passages to Gemini. The feature defaults to off. Dense-only retrieval skips reranking. Oversized passages are shortened only for scoring. Cloudflare failures, invalid results and questions that leave no usable passage budget keep the original RRF order.
+
+After adding request truncation, the backend suite passed 249 tests using isolated SQLite and mocked providers. Ruff passed linting and formatting. The pinned BGE tokenizer fit long English, Hindi and Hinglish examples into 512 tokens per pair in a separate offline check. The previous frontend run passed 33 tests, lint, type checking and the production build. Live truncation and fallback rates, PostgreSQL behavior and Render capacity require separate checks.
+
+| Earlier live probe | Result |
+| --- | --- |
+| Basic Hindi definition test | Correct passage first, HTTP 200, 544.80 ms |
+| Five multilingual questions | Hits@1 4/5, MRR 0.90, mean client latency 505.46 ms |
+| Hindi-to-Hindi and English-to-Hindi | Hindi 2/2, English 1/1 |
+| English-to-English | 1/1 |
+| Hinglish-to-Hindi | Correct passage ranked second for “Photosynthesis mein kaunsi gas release hoti hai?” Its English equivalent ranked the same Hindi passage first |
+
+These standalone probes scored short passages directly with Cloudflare. The earlier dense/BM25/RRF benchmark below used a different synthetic set. The four-way benchmark is available as an explicit live command. The paired impact on hybrid retrieval, multilingual relevance on representative transcripts, 15-candidate production request latency and hosted rollout behavior remain unmeasured. Keep the flag off by default while collecting 50–100 labeled real-video questions. [Evaluation and rollout](RAG_GUIDE.md#compare-retrieval-on-labeled-questions)
+
 ## Hybrid retrieval and native BM25 (2026-12-05)
 
 Revision `0006` adds the generated `pg_catalog.simple` lexemes and native BM25 index. Ask AI fuses candidates from exact pgvector cosine distance and BM25 with RRF. Dense-only is available through `RAG_HYBRID_SEARCH_ENABLED=false`. A read-only check on 2026-12-06 confirmed `0006` and `lakebase_text` 0.1.3 on the active FastAPI database. [Rollout and rollback](RAG_GUIDE.md#configuration-and-rollout)

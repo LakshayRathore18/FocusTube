@@ -2,7 +2,6 @@
 
 import asyncio
 import math
-import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -13,8 +12,8 @@ from ..config import (
     QWEN_DIMENSIONS,
     QWEN_FORMAT_RESERVE,
     QWEN_MODEL,
-    get_settings,
 )
+from . import rag_cloudflare
 from .rag_chunking import token_count
 from .rag_errors import RagError
 
@@ -25,13 +24,7 @@ MAX_RETRY_WAIT = 2
 
 
 def configuration() -> tuple[str, str]:
-    settings = get_settings()
-    account = settings.cloudflare_account_id.strip()
-    token = settings.cloudflare_api_token.strip()
-    if not re.fullmatch(r"[0-9a-fA-F]{32}", account) or not re.fullmatch(r"[!-~]+", token):
-        raise RagError("embedding_not_configured")
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{QWEN_MODEL}"
-    return url, token
+    return rag_cloudflare.configuration(QWEN_MODEL, "embedding_not_configured")
 
 
 def retry_delay(value: str | None) -> float:
@@ -129,7 +122,7 @@ def validate_passages(passages: list[str]) -> None:
 
 
 def embedding_client(token: str) -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=REQUEST_TIMEOUT, headers={"Authorization": f"Bearer {token}"})
+    return rag_cloudflare.client(token, REQUEST_TIMEOUT)
 
 
 async def embed_documents(passages: list[str]) -> list[list[float]]:

@@ -6,6 +6,8 @@ Video chat uses the independent RAG router and Cloudflare Workers AI for Qwen3 1
 
 Run `uv sync --locked` and `python -m scripts.setup_tokenizer` from this directory using the backend virtual environment. Set the backend-only credentials and chunk settings in `.env` using `.env.example`. RAG reuses cached transcripts and indexes that match the current model and split settings. For fresh transcripts it uses Supadata native captions and optional Apify Whisper. See the [RAG guide](../docs/RAG_GUIDE.md) for safe rollout, reindexing and rollback, and [architecture](../docs/ARCHITECTURE.md#transcript-extraction) for fallback policy.
 
+Optional Cloudflare BGE reranking is disabled by default. Run `python -m scripts.setup_tokenizer --reranker` to install its pinned tokenizer, then set `RAG_RERANK_ENABLED=true` to test. The backend falls back to RRF if the reranker fails and keeps dense-only retrieval when BM25 is unavailable. [Reranking configuration and rollback](../docs/RAG_GUIDE.md#enable-or-roll-back-reranking)
+
 From the repository root, install with `uv sync --project backend`. Configuration lives in ignored `backend/.env`, resolved independently of the working directory. Preserve existing settings; copy `.env.example` only on a fresh checkout. The archived database is never an active target.
 
 From `backend/`, start the server:

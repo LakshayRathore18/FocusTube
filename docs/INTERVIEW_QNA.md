@@ -785,7 +785,7 @@ Cosine similarity measures direction via `dot(a,b) / (length(a) × length(b))`. 
 
 ### Q162. How does retrieval work in this repository?
 
-FastAPI restricts both retrievers to one compatible, ready document. Exact cosine ranks by meaning and BM25 matches terms. RRF combines the rankings and supplies up to six passages. A feature flag selects dense-only retrieval.
+FastAPI restricts both retrievers to one compatible, ready document. Exact cosine ranks by meaning and BM25 matches terms. RRF combines the rankings. With reranking enabled, Cloudflare jointly scores the query and up to 15 fused passages. Gemini receives up to six original passages. A feature flag selects dense-only retrieval.
 
 ### Q163. Why exact search rather than HNSW?
 
@@ -797,7 +797,7 @@ Top-k means the k closest passages; here k is six. It balances evidence coverage
 
 ### Q165. Is there a relevance cutoff, hybrid search, or reranker?
 
-BM25 excludes zero matches. RRF uses one-based ranks and `k=60` to combine up to 20 candidates per list. Gemini assesses evidence sufficiency. No calibrated global relevance cutoff or model reranker is configured. [RAG retrieval guide](RAG_GUIDE.md#part-two-answering-your-question)
+BM25 excludes zero matches. RRF uses one-based ranks and `k=60` to combine up to 20 candidates per list. The optional BGE reranker applies no relevance-score cutoff. Provider failures keep the RRF ranking, and Gemini assesses evidence sufficiency from the final passages. [RAG retrieval guide](RAG_GUIDE.md#part-two-answering-your-question)
 
 ### Q166. How are follow-up questions handled?
 

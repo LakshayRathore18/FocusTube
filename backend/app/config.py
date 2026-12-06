@@ -8,6 +8,10 @@ QWEN_MODEL = "@cf/qwen/qwen3-embedding-0.6b"
 QWEN_DIMENSIONS = 1024
 QWEN_CONTEXT_TOKENS = 8192
 QWEN_FORMAT_RESERVE = 16
+RAG_TOP_K = 6
+BGE_RERANK_MODEL = "@cf/baai/bge-reranker-base"
+# Application cap. The Cloudflare model schema does not publish a contexts maximum.
+RAG_RERANK_MAX_CANDIDATES = 15
 
 
 class Settings(BaseSettings):
@@ -32,9 +36,15 @@ class Settings(BaseSettings):
     gemini_fallback_model: str = "gemini-2.5-flash"
     rag_enabled: bool = False
     rag_hybrid_search_enabled: bool = True
-    rag_dense_candidates: int = Field(default=20, ge=6)
+    rag_dense_candidates: int = Field(default=20, ge=RAG_TOP_K)
     rag_bm25_candidates: int = Field(default=20, ge=1, le=65535)
     rag_rrf_k: int = Field(default=60, ge=1)
+    rag_rerank_enabled: bool = False
+    rag_rerank_model: str = Field(
+        default=BGE_RERANK_MODEL, max_length=200, pattern=r"^@cf/[a-z0-9_-]+/[a-z0-9][a-z0-9_.-]*$"
+    )
+    rag_rerank_candidates: int = Field(default=15, ge=RAG_TOP_K, le=RAG_RERANK_MAX_CANDIDATES)
+    rag_rerank_timeout_seconds: float = Field(default=5, gt=0, le=10, allow_inf_nan=False)
     cloudflare_account_id: str = Field(default="", repr=False)
     cloudflare_api_token: str = Field(default="", repr=False)
     rag_chunk_size_tokens: int = Field(

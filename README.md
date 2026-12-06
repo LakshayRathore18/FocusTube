@@ -130,6 +130,10 @@ In `backend/.env`, configure the following:
 | `RAG_ENABLED` | `false` by default. Enable after completing video-chat setup |
 | `RAG_HYBRID_SEARCH_ENABLED` | `true` by default. Set `false` for exact dense-only retrieval |
 | `RAG_DENSE_CANDIDATES`, `RAG_BM25_CANDIDATES`, `RAG_RRF_K` | Hybrid starting values of 20, 20 and 60, with six final passages |
+| `RAG_RERANK_ENABLED` | `false` by default. Enables Cloudflare cross-encoder reranking after RRF |
+| `RAG_RERANK_MODEL` | `@cf/baai/bge-reranker-base` |
+| `RAG_RERANK_CANDIDATES` | `15` by default, with an allowed range of 6–15 |
+| `RAG_RERANK_TIMEOUT_SECONDS` | `5` by default, with an allowed range above 0 through 10 seconds |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Required for chat embeddings with Workers AI |
 | `RAG_CHUNK_SIZE_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | Initial Qwen tokenizer settings of 512 and 64 |
 | `APIFY_API_TOKEN` | Optional Whisper fallback when native captions are unavailable |
@@ -206,7 +210,7 @@ Video chat finds evidence with Qwen3 exact cosine search and native PostgreSQL B
 
 Existing incompatible indexes rebuild from saved transcript text when available. Fresh transcripts use Supadata native captions first, with optional Apify Whisper when captions are unavailable. The backend loads tokenizer data only. See the [architecture guide](docs/ARCHITECTURE.md#transcript-extraction) for provider fallback and caching.
 
-Read [RAG explained simply](docs/RAG_GUIDE.md) for the flow, source citations, configuration, and current limitations.
+Optional BGE reranking scores up to 15 passages from hybrid search before Gemini sees the final six. Set it up with the pinned tokenizer and compare quality and latency before rollout. [RAG guide and rollout](docs/RAG_GUIDE.md#enable-or-roll-back-reranking)
 
 ## Development commands
 

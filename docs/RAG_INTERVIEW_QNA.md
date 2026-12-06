@@ -6,7 +6,7 @@ This material was moved from [the short project guide](INTERVIEW_QNA_SHORT.md). 
 
 **How to study:** Read topics 1-7 to understand the pipeline. Then read 9-11 for evaluation and guardrails. Return to 8 and 12 for concurrency and design follow-ups. Understand the flow before memorizing numbers.
 
-**Current scope:** full-transcript, single-video RAG using cached transcripts, Supadata native captions, optional Apify Whisper, Cloudflare Qwen3, PostgreSQL with pgvector and BM25, and Gemini. Course/note retrieval, reranking and durable queues are proposals. Retrieval quality and hosted scale require measurement.
+**Current scope:** full-transcript, single-video RAG using cached transcripts, Supadata native captions, optional Apify Whisper, Cloudflare Qwen3, PostgreSQL with pgvector and BM25, optional Cloudflare BGE reranking, and Gemini. Course/note retrieval and durable queues remain proposals. Retrieval quality and hosted scale require measurement.
 
 ## Topics
 
@@ -36,11 +36,14 @@ flowchart TD
     W --> V[Embed retrieval question]
     V --> R[Exact cosine over ready video chunks]
     W --> L[BM25 with rewritten and original wording]
-    L --> F[Fuse ranks and select six passages]
+    L --> F[Fuse ranks with RRF]
     R --> F
     P --> R
     D --> L
-    F --> G[Gemini answers from evidence]
+    F --> S[Select up to six original passages]
+    F -->|Flag enabled| B[Cloudflare BGE reranks up to 15 fused passages]
+    B --> S
+    S --> G[Gemini answers from evidence]
     G --> O[Validate structure and source IDs]
     O --> A[Answer with excerpts / insufficient evidence]
 ```
@@ -169,6 +172,12 @@ BM25 builds on the idea of giving more weight to corpus-rare terms through IDF. 
 ### Q9. Why use reciprocal rank fusion?
 
 RRF adds `1 / (60 + rank)` from each list where a chunk appears. Ranks start at one and the dense and BM25 lists have equal weight. This removes the need to calibrate distance and BM25 on a common score scale. Twenty candidates per list let each method surface evidence before fusion. Six final passages preserve the existing answer context budget. These are starting values, and candidate quality needs a labeled benchmark.
+
+### What does a cross-encoder add after fusion?
+
+Qwen is a bi-encoder. The query and passage have independent vectors, allowing cached passage embeddings and direct cosine search. BM25 helps find exact terms. RRF uses rank positions and cannot compare the actual wording of a candidate with the question. BGE reads the query and passage together, which can help distinguish closely related claims. FocusTube shortlists 15 fused chunks to bound joint scoring and keeps six original passages for the answer. If the request fails, the original RRF order supplies those passages. Dense-only retrieval bypasses the cross-encoder.
+
+Cloudflare reuses an existing inference account and avoids another provider integration and a model bundle on Render. BAAI lists Chinese and English for this base model. The five-question smoke test scored four target passages first, with the Hinglish-to-Hindi case second. Judge accuracy and acceptable latency through the paired benchmark, including long chunks that may exceed the BGE pair budget. [Reranking behavior and verification](RAG_GUIDE.md#part-two-answering-your-question)
 
 ### What does multilingual lexical search miss?
 
@@ -516,7 +525,7 @@ The model-behavior rows are evaluation targets, not guarantees established by th
 
 **Understand the topic first**
 
-Compare the existing dense, BM25 and hybrid rankings on the same labeled queries before tuning. A later reranker can score the merged candidates if measured failures justify its latency and cost.
+Compare dense, BM25, hybrid, and hybrid plus BGE on the same labeled queries before tuning. Check candidate recall first since the cross-encoder can only reorder the shortlist.
 
 Course-wide search expands the authorized document set. Personal-note retrieval adds private mutable content with update and deletion requirements. More traffic raises quota, vector-search capacity, connection and long-request pressure. Scaling should preserve ownership and grounding.
 
@@ -526,7 +535,7 @@ Course-wide search expands the authorized document set. Personal-note retrieval 
 
 **What to reply:**
 
-First inspect failed queries. Potential improvements include better chunk boundaries, keyword-plus-vector retrieval for exact identifiers, reranking candidates, and timestamped transcripts. For course-wide retrieval, build the authorized document set before search. For personal notes, add owner-scoped indexing and invalidate embeddings on edits/deletion; never put private notes in a globally reusable public-video cache. These extensions are deferred today.
+First inspect failed queries and measure the supported hybrid and reranking modes. Consider better chunk boundaries or timestamped transcripts if the evidence is missing from retrieved chunks. For course-wide retrieval, build the authorized document set before search. For personal notes, add owner-scoped indexing and invalidate embeddings on edits or deletion. Keep private notes out of the public-video cache.
 
 ## A 45-second project answer
 

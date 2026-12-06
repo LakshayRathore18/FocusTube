@@ -56,6 +56,7 @@ sequenceDiagram
     participant API as FastAPI
     participant DB as Neon / pgvector / lakebase_text
     participant CF as Cloudflare Qwen3
+    participant CE as Cloudflare BGE reranker
     participant AI as Gemini
     You->>API: Question + recent conversation
     API->>API: Verify login, ownership and request allowance
@@ -65,7 +66,13 @@ sequenceDiagram
     API->>DB: Find up to 20 exact cosine candidates in the ready document
     API->>DB: Find up to 20 BM25 matches in the same document
     DB-->>API: Ranked candidates with source offsets
-    API->>API: Fuse ranks and keep up to six passages
+    API->>API: Fuse dense and BM25 ranks with RRF
+    opt Reranking enabled and both retrievers matched
+        API->>CE: Standalone question + up to 15 token-budgeted passages
+        CE-->>API: Input indexes and relevance scores
+        API->>API: Sort by score or keep RRF order on failure
+    end
+    API->>API: Keep up to six original passages
     API->>AI: Answer using only these passages
     AI-->>API: Answer, evidence flag and source IDs
     API->>API: Validate source IDs and build citations
@@ -73,6 +80,8 @@ sequenceDiagram
 ```
 
 For “Why did it fail?”, a short rewriting step may use the recent conversation to identify what “it” means. If rewriting fails, the system searches with the original question. History helps interpret your question; it is never treated as transcript evidence.
+
+The rewrite prompt resolves references in follow-up questions and may clarify mixed-language wording. It has no translation instruction, and the first question in a conversation goes through as entered. The reranker uses the same standalone question as dense retrieval and adds no Gemini call. BM25 also receives the original wording when it differs.
 
 **Dense retrieval** compares Qwen vectors by exact cosine distance. A smaller distance means the embedding directions are closer. It can match a paraphrase or a question in another language, but similar concepts can crowd out a rare abbreviation, version number, or code identifier. Each query searches one video's chunks, so exact scoring keeps the baseline simple and avoids approximate index tuning. Keeping pgvector and lexical search in PostgreSQL uses one data store and one publication transaction, including on the current Render Free architecture. Moving vectors to Qdrant would introduce a second service and coordination for the same video scope. [pgvector documentation](https://github.com/pgvector/pgvector)
 
@@ -82,7 +91,13 @@ Document and query terms use `pg_catalog.simple` for case normalization without 
 
 **Hybrid retrieval** uses equal-weight reciprocal rank fusion (RRF). Each list contributes `1 / (60 + rank)` for a chunk it contains, using one-based ranks. Matching IDs share one fused result. Final ties use passage position and then ID. RRF avoids mixing negative BM25 scores with distances on a different scale. Twenty candidates per method give both rankings room to contribute while bounding fusion work. `k=60` limits how strongly small rank differences dominate. Six passages retain the existing Gemini context budget. These are starting settings to evaluate. An empty lexical result or a database error in the lexical savepoint keeps the dense results. [Neon RRF example](https://neon.com/docs/ai/lakebase-search-get-started#fuse-ranks-with-rrf)
 
-The model receives source labels such as `S1` and `S2`. It must return structured data with an answer, whether evidence is sufficient, and the source labels it used. FastAPI rejects unknown labels or an answered result without a citation. Excerpts, titles and URLs are built from server-side records.
+**Cross-encoder reranking** reads each query and passage together and assigns a relevance score to the pair. A bi-encoder such as Qwen3 embeds the question and passage separately, so stored passage vectors can be searched by cosine distance. BM25 finds shared terms, including identifiers that semantic search can miss. RRF combines those rankings using their positions and cannot tell whether a passage answers a particular part of the question. The cross-encoder can use the wording of both inputs to distinguish related concepts, such as oxygen release and chemical energy storage.
+
+Reranking after RRF lets the model consider candidates from both search methods in one request while bounding the amount of text, quota and latency. Scoring every stored chunk would repeat inference for every question. The starting shortlist of 15 leaves room to promote evidence from below rank six. Six final passages keep the existing Gemini context budget. Shortlists under two chunks, dense-only runs, and BM25 fallbacks skip the call.
+
+Cloudflare Workers AI already supplies embeddings and account authentication for FocusTube. Its hosted BGE cross-encoder reuses that integration and runs inference off Render Free. Pinecone's BGE-reranker-v2-m3 would add a second provider and operational setup. No head-to-head comparison was run. BAAI lists the base model for Chinese and English. FocusTube's five-query smoke test ranked the expected answer first in four cases and second for the Hinglish gas-release question. The English equivalent ranked the same Hindi answer first. These results cover only five short questions. [BAAI model card](https://huggingface.co/BAAI/bge-reranker-base), [smoke-test results](RAG_STATUS.md#optional-cross-encoder-reranking)
+
+Gemini receives source labels such as `S1` and `S2`. It must return structured data with an answer, whether evidence is sufficient, and the source labels it used. FastAPI rejects unknown labels or an answered result without a citation. Excerpts, titles and URLs are built from server-side records.
 
 ## What the database remembers
 
@@ -120,7 +135,7 @@ RAG reduces unsupported answers; it does not guarantee correctness. A valid cita
 
 Transcript instructions and browser history are treated as untrusted input in prompts. That is a safeguard, not proof that all prompt-injection attacks are impossible.
 
-This version has no course-wide search, personal-note retrieval, saved chats, timestamps, uploads, worker queue or retrieval reranking. Very long videos may exceed the preparation deadline and need a later architecture change; we do not silently index only their beginning.
+Course-wide search, personal-note retrieval, saved chats, timestamps, uploads and a worker queue remain outside the current scope. Very long videos may exceed the preparation deadline. Preparation requires the complete transcript.
 
 ## Where the implementation lives
 
@@ -131,6 +146,8 @@ This version has no course-wide search, personal-note retrieval, saved chats, ti
 | `backend/app/services/rag_provider.py` | Calls Gemini for rewriting and structured answers |
 | `backend/app/services/rag_embeddings.py` | Cloudflare document batching, instructed query embedding and response validation |
 | `backend/app/services/rag_chunking.py` | Pinned Qwen tokenizer, overlapping chunks and source offsets |
+| `backend/app/services/rag_reranking.py` | Cross-encoder interface, BGE pair limits, result validation and fallback |
+| `backend/app/services/rag_cloudflare.py` | Shared Workers AI REST authentication and HTTP client |
 | `backend/app/services/transcripts.py` | Supadata native captions and guarded Apify Whisper fallback |
 | `backend/app/models.py` | Declares the three RAG tables |
 | `backend/migrations/versions/0002_video_rag.py` | Adds those tables and enables pgvector |
@@ -145,7 +162,7 @@ This version has no course-wide search, personal-note retrieval, saved chats, ti
 | `frontend/tests/video-chat.test.tsx` | Chat interaction, cancellation and polling tests |
 | `backend/scripts/check_rag.py` | Explicit live database/embedding availability check |
 | `backend/scripts/verify_rag_postgres.py` | Explicit migration, vector, BM25 and concurrency checks in dedicated test databases |
-| `backend/scripts/benchmark_rag.py` | Labeled dense, BM25 and hybrid retrieval comparison with live Cloudflare embeddings |
+| `backend/scripts/benchmark_rag.py` | Opt-in comparison of dense, BM25, hybrid and hybrid with reranking |
 
 ## Configuration and rollout
 
@@ -158,6 +175,10 @@ RAG_HYBRID_SEARCH_ENABLED=true
 RAG_DENSE_CANDIDATES=20
 RAG_BM25_CANDIDATES=20
 RAG_RRF_K=60
+RAG_RERANK_ENABLED=false
+RAG_RERANK_MODEL=@cf/baai/bge-reranker-base
+RAG_RERANK_CANDIDATES=15
+RAG_RERANK_TIMEOUT_SECONDS=5
 ```
 
 Hybrid needs PostgreSQL 16+, `lakebase_text` availability, a role permitted to install it and the `lakebase_text` preloaded library. Neon preloads it by default. Check the preflight's available/installed version on the confirmed target. The reported available version for this project was `0.1.3`. A development target without the extension can run dense-only using schema revision `0005` and the hybrid flag off. `0006` fails explicitly if the required extension is unavailable. [Neon extension requirements](https://neon.com/docs/extensions/lakebase-text)
@@ -178,6 +199,20 @@ Revision `0004` adds the Apify cooldown field. Revision `0005` adds a Qwen-only 
 
 Revision `0006` builds `rag_chunks_bm25` over `rag_chunks.search_terms` from saved chunk text. It preserves transcripts, chunk IDs and vectors, so compatible videos require no preparation or provider calls. The generated column rewrites the chunk table and the index build runs in the migration transaction. Schedule the upgrade around writes and verify it on an isolated Neon target first. Leave `0006` in place for application rollback. Set Render's `RAG_HYBRID_SEARCH_ENABLED=false` and redeploy, or set it in `backend/.env` and restart Uvicorn. The next request uses exact dense retrieval with six passages. The migration intentionally disables schema downgrade.
 
+### Enable or roll back reranking
+
+1. From `backend/`, install the pinned BGE tokenizer using the existing Python environment.
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m scripts.setup_tokenizer --reranker
+   ```
+
+2. Verify hybrid retrieval, then set `RAG_RERANK_ENABLED=true` in `backend/.env` or on Render. Keep `RAG_ENABLED=true` and `RAG_HYBRID_SEARCH_ENABLED=true` for the test. Restart Uvicorn or redeploy Render. Existing prepared videos can be reused with revision `0006`.
+3. Ask a question on a prepared video and check that the `rag_operation` event with phase `rerank` reports the model, duration, submitted and truncated candidate counts, and success or fallback reason. Compare the answer's excerpts with the original video transcript.
+4. To roll back just reranking, set `RAG_RERANK_ENABLED=false` and restart or redeploy. The next question uses the original top six from RRF, or dense retrieval if lexical search is unavailable.
+
+The shortlist must be between 6 and 15. The timeout is in seconds and must be greater than zero and at most 10. The checked-in model is the supported default. A replacement under the Cloudflare adapter must use the same request/response schema and compatible token budget. A different protocol belongs behind the scoring interface.
+
 ### Index maintenance
 
 PostgreSQL derives `search_terms` on insert/update and maintains the BM25 index as rows change. Row visibility follows PostgreSQL MVCC. Corpus statistics are global to the index, even though only one document is retrieved. Neon updates those statistics at index build and vacuum time. Statistics for small buffered batches can lag, including after the first load of an empty database. Scores can change during a transaction when vacuum refreshes the statistics. Revision `0006` fixes the insert autovacuum scale factor at zero so the insert threshold stays independent of the table size. The threshold itself uses the server default. [Neon index maintenance](https://neon.com/docs/extensions/lakebase-text#keep-the-index-accurate)
@@ -191,6 +226,12 @@ On the confirmed target, run maintenance as standalone SQL outside a transaction
 - Workers AI currently lists a shared free allowance of 10,000 Neurons per day. Qwen's listed rate is $0.0118 per million input tokens. Check the account's plan and usage before reindexing many videos. Cloudflare quota and Gemini quota are independent. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 - Missing or rejected credentials, absent tokenizer files, timeouts, request errors and malformed outputs produce safe error codes. Requests retry within the same model. The RAG database claim prevents concurrent duplicate indexing of one video. Failed or interrupted retries can repeat already billed Cloudflare batches.
 
+For BGE reranking, one Workers AI REST request sends `query`, an array of `contexts` objects with `text`, and `top_k` equal to the submitted count. Cloudflare returns zero-based `id` and numeric `score` records in `result.response`. The adapter requires one finite score per unique input index and sorts with original RRF order as the tie-break. It applies no score threshold. FocusTube caps submissions at 15 because the Cloudflare schema publishes no model-specific maximum for `contexts`. [Cloudflare reranker schema](https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/)
+
+Each pair has a 512-token BGE budget. The adapter reserves space for the full standalone question and the tokenizer's pair special tokens, then shortens any oversized passage to a source-text prefix and rechecks the pair. A query that leaves insufficient space for a usable passage prefix falls back to RRF. The shortened text is used only for scoring. Gemini and citations use the complete original chunks. Evidence near a chunk's end can be absent from the scoring input, so a relevant chunk may rank lower and miss the final six. The `candidates_truncated` log field counts shortened candidates in the attempted request. [BAAI tokenizer configuration](https://huggingface.co/BAAI/bge-reranker-base/resolve/2cfc18c9415c912f9d8155881c133215df768a70/tokenizer_config.json)
+
+The reranker uses one attempt within the configured timeout. Network errors, timeouts, missing configuration or tokenizer, quota and rate limits, provider errors and invalid results keep the original RRF order. Logs omit the question, passage text and credentials. The Workers AI limits page lists 2,000 requests per minute for text classification. Cloudflare publishes a BGE rate of 283 neurons per million input tokens against the shared 10,000-neuron daily free allocation. Measure actual account usage and end-to-end chat latency during rollout. [Workers AI limits](https://developers.cloudflare.com/workers-ai/platform/limits/), [pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/), [error codes](https://developers.cloudflare.com/workers-ai/platform/errors/)
+
 ### Manual verification
 
 Run from `backend/` using its virtual environment. Confirm the server before running the isolated verifier. It may create `focustube_rag_test` and `focustube_rag_test_fresh` on that server and migrates only those test databases. The default path seeds `0005` before upgrading when the test database is new or still on `0005`. `--fresh` exercises an empty install on its first run. The verifier uses synthetic vectors and mocked providers.
@@ -198,10 +239,22 @@ Run from `backend/` using its virtual environment. Confirm the server before run
 ```powershell
 python -m scripts.verify_rag_postgres
 python -m scripts.verify_rag_postgres --fresh
-python -m scripts.benchmark_rag --live
 ```
 
-The benchmark needs the default test database and consumes Cloudflare quota. It compares exact cosine, BM25 and RRF using synthetic labeled semantic, technical and multilingual questions. It reports Hits@1, Recall@6, MRR@6 and database retrieval latency, excluding embedding latency. Use representative, reviewed video passages for a quality conclusion. The optional `python -m scripts.check_rag` checks pgvector and makes a small Cloudflare document and query embedding call.
+The optional `python -m scripts.check_rag` checks pgvector and makes a small Cloudflare document and query embedding call.
+
+### Compare retrieval on labeled questions
+
+Use the default isolated test database and install the BGE tokenizer first. The benchmark inserts temporary benchmark documents, refreshes the test index statistics and deletes only its own documents on cleanup. Both commands explicitly opt in to live Cloudflare usage. The four-mode benchmark exercises reranking independently of the application's feature flag.
+
+```powershell
+python -m scripts.benchmark_rag --live
+python -m scripts.benchmark_rag --live --dataset path/to/reviewed-transcripts.json
+```
+
+The built-in cases use synthetic passages with reviewed answer labels for semantic questions, exact identifiers, Hindi, English and Hinglish, including related passages that answer a different question. For real-video evaluation, provide a JSON array of video objects. Each has `passages` containing the ordered text of the prepared chunks and `questions` containing entries with `label`, `query`, optional `rewritten` and `relevance`. The relevance object maps zero-based passage positions (JSON string keys) to integer grades 1 through 3, from relevant to directly answering. Omit positions with grade zero. Supply the actual standalone rewrite only if it was captured or reviewed for that question. The benchmark does not call Gemini. Use transcripts approved for sharing with the configured inference provider, and aim for 50–100 human-labeled questions across representative videos. Label all known relevant chunks to make recall interpretable.
+
+All four modes reuse the same questions, source corpus and labels. Hybrid with reranking uses exactly the same fused order as the hybrid baseline before taking its shortlist. The report includes Hits@1, Recall@6, MRR@6, nDCG@6 for binary or graded judgments, and shortlist recall. It reports truncated candidates as a share of submitted candidates and fallbacks as a share of queries eligible for reranking. Skipped queries are counted separately. Total retrieval latency includes query embedding where used, database query time, fusion and reranking where applied. It excludes indexing, database connection acquisition, Gemini and browser time. Mean timings are shown and p95 is reported starting at 20 samples. Quota estimates use local token counts for Qwen indexing and queries and for the BGE pairs after truncation. The estimates omit provider-side accounting or repeated Qwen attempts. Compare quality by language and examine truncation and fallback rates on real chunk lengths before enabling reranking for general use.
 
 On an approved database, use the SQL editor to verify the revision, index, and deployed parser without provider calls.
 

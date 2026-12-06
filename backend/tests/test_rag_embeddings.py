@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from app.config import QWEN_DIMENSIONS
+from app.config import QWEN_DIMENSIONS, get_settings
 from app.services import rag_embeddings as embeddings
 from app.services.rag_errors import RagError
 
@@ -37,7 +37,7 @@ def cloudflare(monkeypatch):
             )
 
     mock = Cloudflare()
-    mock.settings = embeddings.get_settings()
+    mock.settings = get_settings()
     monkeypatch.setattr(mock.settings, "cloudflare_account_id", "a" * 32)
     monkeypatch.setattr(mock.settings, "cloudflare_api_token", "test-token")
     return mock

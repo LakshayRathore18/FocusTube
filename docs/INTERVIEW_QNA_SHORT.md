@@ -8,7 +8,7 @@ Start with **Q1, Q5-Q8, Q28-Q30, and Q33-Q36**. Those explain the project, archi
 
 **Current stack:** React 19, Vite 8, React Router 7, FastAPI, PostgreSQL/Neon, SQLAlchemy, psycopg, Alembic, Google OAuth/OIDC, Supadata, optional Apify Whisper, Gemini, and Cloudflare Qwen3. Video chat uses pgvector and `lakebase_text` BM25, fused with RRF.
 
-**Proposed scaling work:** Redis, durable queues, read replicas, sharding and reranking require separate evaluation.
+**Proposed scaling work:** Redis, durable queues, read replicas and sharding require separate evaluation. Optional BGE reranking is implemented and defaults to off pending retrieval evaluation.
 
 ## Product and architecture — Q1-Q10
 
@@ -71,7 +71,7 @@ The browser focuses on interaction, while Python owns data, identity, and AI pro
 | PostgreSQL / Neon | Relationships, transactions, ownership, cached transcripts and index state | Connections and query performance require management |
 | SQLAlchemy + psycopg + Alembic | ORM/query layer, database driver, and versioned migrations | Developers still need SQL and transaction knowledge |
 | Google OAuth/OIDC | Sign-in without building password storage and recovery | Reliance on external identity and correct callback/security configuration |
-| PostgreSQL and Qwen3 | Exact cosine plus BM25 with RRF for one video | Remote embedding latency, lexical index maintenance and retrieval evaluation |
+| PostgreSQL, Qwen3 and optional BGE | Exact cosine plus BM25 with RRF for one video. Optional cross-encoder scoring on the fused shortlist | Remote inference latency, lexical index maintenance and retrieval evaluation |
 | Gemini + Supadata and optional Apify | Text generation and transcript acquisition through provider adapters | Quotas, outages, costs, and response validation |
 
 Explain each choice in terms of the requirement and drawback, rather than saying it is “the best.”

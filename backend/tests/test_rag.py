@@ -15,6 +15,7 @@ from app.services import rag_embeddings as embeddings
 from app.services import rag_provider as provider
 from app.services.rag_chunking import token_count
 from app.services.rag_embeddings import configuration, embed_documents
+from app.services.rag_reranking import RerankFailure, Scores
 from app.services.transcripts import TranscriptError
 
 BASE = "/api/rag/videos/video-a"
@@ -25,6 +26,7 @@ VECTOR = [1.0] + [0.0] * (QWEN_DIMENSIONS - 1)
 def providers(monkeypatch):
     # Explicitly mock every provider; tests must never use real credentials.
     monkeypatch.setattr(get_settings(), "rag_enabled", True)
+    monkeypatch.setattr(get_settings(), "rag_rerank_enabled", False)
     monkeypatch.setattr(embeddings, "configuration", lambda: ("https://example.invalid", "test"))
     monkeypatch.setattr(
         rag,
@@ -102,18 +104,106 @@ async def test_hybrid_candidates_top_k_and_dense_fallback(setup, monkeypatch, mo
             result = await rag.retrieve_passages(
                 db, "owned", VECTOR, "Explain authentication", "OIDC?"
             )
+            shortlist, hybrid = await rag.retrieve_ranked(
+                db, "owned", VECTOR, "Explain authentication", "OIDC?", hybrid_limit=15
+            )
         assert await db.scalar(text("SELECT 1")) == 1
     if mode == "disabled":
-        dense_mock.assert_awaited_once_with(db, "owned", VECTOR)
+        assert dense_mock.await_count == 2
+        dense_mock.assert_awaited_with(db, "owned", VECTOR)
         lexical_mock.assert_not_awaited()
     else:
-        dense_mock.assert_awaited_once_with(db, "owned", VECTOR, 20)
-        lexical_mock.assert_awaited_once_with(db, "owned", "Explain authentication\nOIDC?", 20)
+        assert dense_mock.await_count == lexical_mock.await_count == 2
+        dense_mock.assert_awaited_with(db, "owned", VECTOR, 20)
+        lexical_mock.assert_awaited_with(db, "owned", "Explain authentication\nOIDC?", 20)
     assert result == ([dense[10], *dense[:5]] if mode == "hybrid" else dense[:6])
+    assert hybrid == (mode == "hybrid")
+    assert shortlist[:6] == result
+    assert len(shortlist) == (15 if hybrid else 6)
     assert result[0].text and result[0].end_offset - result[0].start_offset == 9
     if mode == "error":
         assert '"failure_category": "database_error"' in caplog.text
         assert "private transcript" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "mode", ["success", "failure", "disabled", "dense_only", "single", "empty"]
+)
+async def test_ask_optional_reranking_preserves_source_citations(setup, monkeypatch, mode):
+    client, factory, _ = setup
+    rag.get_transcript.return_value = "\n\n".join(
+        f"Python section {i}. " + f"Variables in section {i} hold values. " * 85 for i in range(20)
+    )
+    await ready(client)
+    async with factory.begin() as db:
+        other = RagDocument(
+            youtube_video_id="other-video",
+            indexing_version=rag.indexing_version(),
+            embedding_model=rag.QWEN_MODEL,
+            embedding_dimensions=QWEN_DIMENSIONS,
+            state="ready",
+        )
+        db.add(other)
+        await db.flush()
+        db.add(
+            RagChunk(
+                document_id=other.id,
+                position=0,
+                text="Unrelated private passage",
+                start_offset=0,
+                end_offset=25,
+                embedding=VECTOR,
+            )
+        )
+
+    async def retrieve_scoped(db, document_id, vector, rewritten, original, *, hybrid_limit):
+        assert rewritten == "What holds Python values?"
+        assert original == "What holds them?"
+        assert hybrid_limit == (6 if mode == "disabled" else 15)
+        hybrid = mode != "dense_only"
+        limit = {"single": 1, "empty": 0}.get(mode, hybrid_limit if hybrid else 6)
+        return (await rag.retrieve(db, document_id, vector, limit), hybrid)
+
+    async def score(query, passages):
+        assert query == "What holds Python values?"
+        assert len(passages) == 15
+        assert all("section" in passage and "private" not in passage for passage in passages)
+        if mode == "failure":
+            raise RerankFailure("rate_limit", submitted=len(passages))
+        return Scores([0] * 14 + [1], 100)
+
+    scorer = AsyncMock(side_effect=score)
+    monkeypatch.setattr(rag.CloudflareReranker, "score", scorer)
+    monkeypatch.setattr(rag, "retrieve_ranked", retrieve_scoped)
+    monkeypatch.setattr(get_settings(), "rag_rerank_enabled", mode != "disabled")
+    provider.rewrite.return_value = "What holds Python values?"
+    provider.rewrite.side_effect = None
+    denied = await client.post("/api/rag/videos/video-b/ask", json={"question": "Private?"})
+    assert denied.status_code == 404
+    scorer.assert_not_awaited()
+    response = await client.post(BASE + "/ask", json={"question": "What holds them?"})
+    if mode == "empty":
+        assert response.status_code == 409
+        provider.answer.assert_not_awaited()
+    else:
+        assert response.status_code == 200
+        answer_passages = provider.answer.await_args.args[2]
+        async with factory() as db:
+            document = await rag.document_for(db, "abcdefghijk")
+            original_rows = await rag.retrieve(db, document.id, VECTOR, 15)
+            video = await db.get(Video, "video-a")
+        order = [14, 0, 1, 2, 3, 4] if mode == "success" else range(1 if mode == "single" else 6)
+        assert answer_passages == [
+            {"id": f"S{i}", "text": original_rows[index].text} for i, index in enumerate(order, 1)
+        ]
+        assert response.json()["citations"][0] == {
+            "sourceId": "S1",
+            "excerpt": answer_passages[0]["text"],
+            "videoId": "video-a",
+            "videoTitle": video.title,
+            "videoUrl": "https://www.youtube.com/watch?v=abcdefghijk",
+        }
+    assert scorer.await_count == (1 if mode in {"success", "failure"} else 0)
 
 
 async def test_full_transcript_and_summary_independence(setup):

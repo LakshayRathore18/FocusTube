@@ -85,6 +85,8 @@ After a build, `node frontend/scripts/check-proxy.mjs` from root starts an isola
 
 Install dependencies and run `python -m scripts.setup_tokenizer` from `backend/` in the backend virtual environment. This fetches the revision-pinned, checksummed Qwen tokenizer into the ignored build cache. Runtime startup and tests use the installed asset without any inference network calls for tokenization. Complete this setup before running the chunking and RAG tests.
 
+For optional reranking, use `python -m scripts.setup_tokenizer --reranker` to add the pinned BGE tokenizer and enable the flag in the backend environment. Automated reranker tests use a small in-memory tokenizer and a mocked HTTP transport. [Reranking setup](RAG_GUIDE.md#enable-or-roll-back-reranking)
+
 Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for Qwen3. Set `GEMINI_API_KEY` for chat answers and study materials and `SUPADATA_API_KEY` for fresh captions. `APIFY_API_TOKEN` optionally enables Whisper fallback. Its actor deadline and cost ceiling are set with `APIFY_RUN_TIMEOUT_SECONDS` and `APIFY_MAX_TOTAL_CHARGE_USD`. Keep these variables in `backend/.env`. RAG defaults to disabled. Hybrid retrieval requires revision `0006` on a confirmed PostgreSQL 16+ target with `lakebase_text`. A development database without the extension can use `0005` with `RAG_HYBRID_SEARCH_ENABLED=false`. [Transcript policy](ARCHITECTURE.md#transcript-extraction), [RAG rollout](RAG_GUIDE.md#configuration-and-rollout)
 
 Backend pytest uses temporary SQLite databases and mocked inference and transcript providers. Run `npm.cmd run test` from the repository root for frontend tests. The following are explicit operator checks from `backend/`:

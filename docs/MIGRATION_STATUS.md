@@ -1,5 +1,7 @@
 # FastAPI migration status
 
+Optional cross-encoder reranking runs after retrieval and uses the existing revision `0006` and prepared documents. Its rollback is a backend feature flag. [Reranker verification](RAG_STATUS.md#optional-cross-encoder-reranking)
+
 ## BM25 revision `0006`
 
 `0006` adds `lakebase_text`, the stored generated `rag_chunks.search_terms` column and the `rag_chunks_bm25` index. It uses the existing chunk text and preserves chunk IDs, embeddings, transcripts and user data. The stored column and index build can hold a write-blocking lock. The populated upgrade and a fresh install passed in dedicated Neon test databases. A read-only preflight on 2026-12-06 confirmed the active FastAPI database is on PostgreSQL 18.7 and revision `0006`, with `lakebase_text` 0.1.3 installed. For rollback, disable `RAG_HYBRID_SEARCH_ENABLED` and restart the backend. [Migration and maintenance commands](RAG_GUIDE.md#configuration-and-rollout)

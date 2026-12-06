@@ -4,6 +4,8 @@ This is the historical v1 plan. Current implementation follows [RAG guide](RAG_G
 
 The current hybrid upgrade uses `lakebase_text` BM25, exact pgvector cosine distance and RRF for one ready video document. Revision `0006` builds a lexical index from stored chunk text. Compare dense, BM25 and hybrid with labeled evidence before tuning candidate counts or expanding retrieval. [Current rollout and evaluation](RAG_GUIDE.md#configuration-and-rollout)
 
+The optional Cloudflare cross-encoder reranker runs after RRF and uses the existing schema. It starts disabled pending a paired benchmark on representative transcripts. [Current reranking setup](RAG_GUIDE.md#enable-or-roll-back-reranking)
+
 ## 1. Goal and agreed behavior
 
 Add **Ask this video** so users can ask questions about a video in their imported courses and receive answers grounded in its full transcript.

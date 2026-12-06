@@ -66,7 +66,7 @@ The main navigation is Dashboard, Courses, Study Library, and Settings. `/study-
 
 Video chat uses `backend/app/routers/rag.py`, `backend/app/services/rag.py`, `rag_chunking.py`, `rag_embeddings.py` and `rag_provider.py` in the backend services. UI components include `VideoChat.tsx` and `LearningWorkspace.tsx` under `frontend/src/components/learning/`. Frontend interaction tests live in `frontend/tests/`; run them with root `npm.cmd run test`. See [RAG explained simply](RAG_GUIDE.md) for the complete RAG file map.
 
-Revision `0006_rag_bm25.py` manages PostgreSQL's generated search terms and native BM25 index. `verify_rag_postgres.py` checks native retrieval in dedicated test databases and `benchmark_rag.py` compares the ranked retrieval modes. [Verification commands](RAG_GUIDE.md#manual-verification)
+Revision `0006_rag_bm25.py` manages PostgreSQL's generated search terms and native BM25 index. `rag_reranking.py` scores an optional post-fusion shortlist and `rag_cloudflare.py` shares credentials and HTTP client setup with embeddings. `verify_rag_postgres.py` checks native retrieval in dedicated test databases and `benchmark_rag.py` compares four retrieval modes. [Verification and evaluation](RAG_GUIDE.md#manual-verification)
 
 - Add page components in `frontend/src/pages/` and register routes/loaders in `frontend/src/routes.tsx`; group UI components by domain in `frontend/src/components/`.
 - Keep browser code free of database and provider credentials. The browser uses same-origin `/api/*`; Vite forwards requests locally; production hosting must configure the same proxy before its SPA fallback.

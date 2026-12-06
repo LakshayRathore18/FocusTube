@@ -51,6 +51,8 @@ Leave `RAG_ENABLED=false` while preparing the release. Set `CLOUDFLARE_ACCOUNT_I
 
 Set `RAG_HYBRID_SEARCH_ENABLED=false` during rollout until `0006` is verified. The BM25 migration requires Neon PostgreSQL 16+ with `lakebase_text`; it builds a stored lexical index from existing text. Compatible video indexes can be reused without provider calls. BM25 runs on Neon and RRF merges small ranked lists on Render, so there is no additional service or model bundle for Render Free. Measure latency and hosted capacity separately. For rollback, set the hybrid flag to `false` on Render and redeploy with `0006` applied. [Hybrid setup and maintenance](RAG_GUIDE.md#configuration-and-rollout)
 
+Leave `RAG_RERANK_ENABLED=false` until you want to test reranking. For that deployment, append `--reranker` to the build's `scripts.setup_tokenizer` command and use the existing Workers AI token. The build caches tokenizer data and Cloudflare runs inference. Set `RAG_RERANK_ENABLED=true`, deploy, then check the rerank event and source excerpts on a prepared video. To roll back, set it to `false` and redeploy. Revision `0006` and existing indexes are sufficient for both modes. [Reranking setup and rollback](RAG_GUIDE.md#enable-or-roll-back-reranking)
+
 ## Verification
 
 From the repository root:

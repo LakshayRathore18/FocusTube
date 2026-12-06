@@ -77,7 +77,7 @@ A repeated POST can acquire an eligible retry claim, so it is not a read-only st
 
 Chat requires no summary, completion or AI unlock. Status polling is read-only. Prepare/ask share a database-backed ten-request allowance per user per minute. Mutations retain Origin validation. Disabled endpoints return 503 `feature_disabled` after authentication/ownership, without accessing the shared RAG cache or providers.
 
-The backend can fuse exact cosine and BM25 rankings for the selected compatible, ready document. Up to six passages feed the existing answer and citation contract. [RAG retrieval](RAG_GUIDE.md#part-two-answering-your-question)
+The backend can fuse exact cosine and BM25 rankings for the selected compatible, ready document and optionally rerank the shortlist with Cloudflare BGE. Up to six original passages feed the answer and citation contract. A reranker failure keeps the original retrieval order. [RAG retrieval](RAG_GUIDE.md#part-two-answering-your-question)
 
 Question: 1–2,000 characters, nonblank. History: at most six `{role:"user"|"assistant",content}` messages, each 1–4,000 characters. Extra request/history fields are rejected. Responses remain camelCase and no-store. History is untrusted context, never evidence.
 
